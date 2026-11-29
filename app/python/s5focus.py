@@ -15,6 +15,7 @@ All writes are RAM-only; a battery pull restores stock behaviour.
 """
 import argparse
 import base64
+import hashlib
 import json
 import os
 import struct
@@ -36,6 +37,9 @@ TBL = 0x86E35100
 ID1 = TBL + 32
 SCRATCH_START = 0x8F000000
 SCRATCH_END = 0x8F800000
+DRAM_START = 0x80000000
+DRAM_END = 0xA0000000
+MAX_DUMP_BYTES = 64 * 1024 * 1024
 HEADER_MAGIC = b"LMXTSLOT"
 HEADER_SIZE = 16
 # Firmware configures a 2x ring buffer for IDs 1..3 and stops DMA asynchronously
@@ -116,6 +120,30 @@ LUT_LOG_ADDR = 0x8F300000
 LUT_VA_MON_ADDR = 0x88BDC310
 LUT_VA_ID_ADDR = 0x88BDC330
 LUT_SLOTS_PTR_ADDR = 0x88A9D47C
+
+# Firmware Update RAM Unlock (MC801 FW 2.9 verified, from s5_update_bypass)
+UPD_CODE_ADDR = 0x868C704E          # u16: 0xD021 stock, 0xE023 ECDSA-skip, 0xE021 all-skip
+UPD_CODE_STOCK = 0xD021
+UPD_CODE_ECDSA_ONLY = 0xE023
+UPD_CODE_ALL = 0xE021
+UPD_SWITCH_ADDR = 0x8631801A        # u16: official skip switch (0=verify, 1=skip)
+UPD_SWITCH_OFF = 0x0000
+UPD_SWITCH_ON = 0x0001
+UPD_MENU_CODE_ADDR = 0x866924F4     # u16: 0x2102 (movs r1,#2 gray) -> 0x2104 (movs r1,#4 enabled)
+UPD_MENU_CODE_STOCK = 0x2102
+UPD_MENU_CODE_UNLOCKED = 0x2104
+UPD_MENU_ITEM_ADDR = 0x88A749BC     # u16: expected 0x0000 (item 0 = Firmware Update)
+UPD_MENU_STATE_ADDR = 0x88A749BE    # u8 : 2=gray/disabled, 4=white/clickable
+UPD_MENU_GRAY = 2
+UPD_MENU_ENABLED = 4
+UPD_GATE1_BLOCK_ADDR = 0x88AA0DE4   # u8 : USB/service mode update block flag
+UPD_GATE2_USB_2C_ADDR = 0x88CC0DCC  # u8 : USB/peripheral mode 4
+UPD_GATE3_USB_2B_ADDR = 0x88CC0DCB  # u8 : USB/peripheral mode 3
+UPD_GATE4_NET_EE0_ADDR = 0x88CC1C80 # u32: wireless/network
+UPD_GATE5_NET_EDC_ADDR = 0x88CC1C7C # u32: wireless/comm
+UPD_GATE6_PWR_MASK_ADDR = 0x88CA96AC # u16: power/connection mask & 0x0300
+UPD_GATE7_LOCK_ADDR = 0x88CC1DA0    # u8 : global lock flag
+
 
 
 def read_bytes(svc, addr, n):
@@ -241,6 +269,23 @@ def write_half(svc, addr, value):
             or ack[3] not in (0x00, 0x01)
             or ack[-2] != (sum(ack[1:-2]) & 0xFF) or ack[-1] != 0):
         raise RuntimeError("0x9C 写入被拒绝或校验和错误 (0x%08X)" % addr)
+
+
+def write_byte(svc, addr, value):
+    """Read-modify-write a single byte via 2-byte aligned 0x9C halfword write."""
+    aligned = addr & ~1
+    cur = read_half(svc, aligned)
+    if addr & 1:
+        new_val = (cur & 0x00FF) | ((value & 0xFF) << 8)
+    else:
+        new_val = (cur & 0xFF00) | (value & 0xFF)
+    if new_val == cur:
+        return
+    write_half(svc, aligned, new_val)
+    got = read_half(svc, aligned)
+    if got != new_val:
+        raise RuntimeError("回读校验不一致 0x%08X：实际 0x%04X，期望 0x%04X"
+                           % (aligned, got, new_val))
 
 
 def verify_unlock_signatures(svc):
@@ -449,6 +494,155 @@ def write_lut_slot(svc, slot, beef_bytes):
     return {"ok": True, "slot": slot, "addr": "0x%08X" % target_addr, "bytes": len(beef_bytes)}
 
 
+def inspect_update_bypass(svc):
+    """Read-only: inspect V2.9 firmware update signature-skip & menu button RAM state."""
+    info = {
+        "supported": False,
+        "readyToFlash": False,
+        "verifyBypassed": False,
+        "menuUnlocked": False,
+        "canRestore": False,
+        "blockingGates": [],
+    }
+    try:
+        ver = read_body_version(svc)
+        if ver not in VERIFIED_BODY_VERSIONS:
+            raise UnsupportedFirmware("仅支持初代 DC-S5 (MC801) 固件 2.9")
+
+        code_raw, switch_raw, menu_code_raw, btn_item_id = read_halves(
+            svc,
+            [UPD_CODE_ADDR, UPD_SWITCH_ADDR, UPD_MENU_CODE_ADDR, UPD_MENU_ITEM_ADDR],
+        )
+        if code_raw not in (UPD_CODE_STOCK, UPD_CODE_ECDSA_ONLY, UPD_CODE_ALL):
+            raise UnsupportedFirmware(
+                "验签地址 0x%08X 当前为 0x%04X，不符合 MC801 固件 2.9 特征"
+                % (UPD_CODE_ADDR, code_raw)
+            )
+        if switch_raw not in (UPD_SWITCH_OFF, UPD_SWITCH_ON):
+            raise UnsupportedFirmware(
+                "跳签开关 0x%08X 当前为 0x%04X，不是预期的 0x0000/0x0001"
+                % (UPD_SWITCH_ADDR, switch_raw)
+            )
+        if menu_code_raw not in (UPD_MENU_CODE_STOCK, UPD_MENU_CODE_UNLOCKED):
+            raise UnsupportedFirmware(
+                "菜单按钮指令 0x%08X 当前为 0x%04X，不符合 MC801 固件 2.9 特征"
+                % (UPD_MENU_CODE_ADDR, menu_code_raw)
+            )
+        if btn_item_id != 0:
+            raise UnsupportedFirmware(
+                "菜单项表 0x%08X 当前为 0x%04X，不是预期的 item 0"
+                % (UPD_MENU_ITEM_ADDR, btn_item_id)
+            )
+
+        btn_state = read_bytes(svc, UPD_MENU_STATE_ADDR, 1)[0]
+        g1 = read_bytes(svc, UPD_GATE1_BLOCK_ADDR, 1)[0]
+        g2 = read_bytes(svc, UPD_GATE2_USB_2C_ADDR, 1)[0]
+        g3 = read_bytes(svc, UPD_GATE3_USB_2B_ADDR, 1)[0]
+        g4 = struct.unpack_from("<I", read_bytes(svc, UPD_GATE4_NET_EE0_ADDR, 4), 0)[0]
+        g5 = struct.unpack_from("<I", read_bytes(svc, UPD_GATE5_NET_EDC_ADDR, 4), 0)[0]
+        g6 = read_half(svc, UPD_GATE6_PWR_MASK_ADDR) & 0x0300
+        g7 = read_bytes(svc, UPD_GATE7_LOCK_ADDR, 1)[0]
+
+        blocking = []
+        if g1 != 0:
+            blocking.append("USB/服务模式禁止更新标志 (0x88AA0DE4=%d)" % g1)
+        if g2 != 0:
+            blocking.append("USB/外设模式 4 (0x88CC0DCC=%d)" % g2)
+        if g3 != 0:
+            blocking.append("USB/外设模式 3 (0x88CC0DCB=%d)" % g3)
+        if g4 != 0:
+            blocking.append("无线/网络标志 (0x88CC1C80=0x%X)" % g4)
+        if g5 != 0:
+            blocking.append("无线/通信标志 (0x88CC1C7C=0x%X)" % g5)
+        if g6 != 0:
+            blocking.append("供电/连接状态 (0x88CA96AC&0x300=0x%04X)" % g6)
+        if g7 != 0:
+            blocking.append("全局锁定标志 (0x88CC1DA0=%d)" % g7)
+
+        code_state = {
+            UPD_CODE_STOCK: "stock",
+            UPD_CODE_ECDSA_ONLY: "ecdsa-skip",
+            UPD_CODE_ALL: "all-skip",
+        }[code_raw]
+        switch_on = switch_raw == UPD_SWITCH_ON
+        verify_bypassed = switch_on or code_state in ("ecdsa-skip", "all-skip")
+        menu_code_unlocked = menu_code_raw == UPD_MENU_CODE_UNLOCKED
+        menu_unlocked = menu_code_unlocked or (btn_state == UPD_MENU_ENABLED and len(blocking) == 0)
+
+        info.update({
+            "supported": True,
+            "firmware": "MC801 2.9",
+            "switchOn": switch_on,
+            "codeState": code_state,
+            "verifyBypassed": verify_bypassed,
+            "menuCodeUnlocked": menu_code_unlocked,
+            "btnState": int(btn_state),
+            "menuUnlocked": menu_unlocked,
+            "blockingGates": blocking,
+            "readyToFlash": verify_bypassed and menu_unlocked,
+            "canRestore": switch_on or menu_code_unlocked,
+            "codeRaw": "0x%04X" % code_raw,
+            "switchRaw": "0x%04X" % switch_raw,
+            "menuCodeRaw": "0x%04X" % menu_code_raw,
+        })
+    except Exception as exc:
+        info["error"] = str(exc)
+    return info
+
+
+def apply_update_bypass(svc, enable):
+    """One-click unlock (or restore) firmware update signature-skip + menu button in RAM."""
+    status = inspect_update_bypass(svc)
+    if not status.get("supported"):
+        raise UnsupportedFirmware(status.get("error") or "当前固件不支持固件更新解锁")
+
+    if enable:
+        total = 7
+        # 1. Official RAM signature-skip switch (data-only, no I-cache staleness)
+        if not status.get("switchOn"):
+            write_half(svc, UPD_SWITCH_ADDR, UPD_SWITCH_ON)
+            if read_half(svc, UPD_SWITCH_ADDR) != UPD_SWITCH_ON:
+                raise RuntimeError("回读校验不一致 0x%08X：期望 0x0001" % UPD_SWITCH_ADDR)
+        print("PROGRESS 1 %d" % total, flush=True)
+
+        # 2-5. Clear RAM blocking flags that gray out "Firmware Update" in Version Display
+        for step, addr in enumerate(
+            (UPD_GATE1_BLOCK_ADDR, UPD_GATE2_USB_2C_ADDR, UPD_GATE3_USB_2B_ADDR, UPD_GATE7_LOCK_ADDR),
+            start=2,
+        ):
+            write_byte(svc, addr, 0)
+            print("PROGRESS %d %d" % (step, total), flush=True)
+
+        # 6. Enable item 0 ("Firmware Update") immediately
+        write_byte(svc, UPD_MENU_STATE_ADDR, UPD_MENU_ENABLED)
+        print("PROGRESS 6 %d" % total, flush=True)
+
+        # 7. Patch menu recompute default from gray (2) to enabled (4)
+        if not status.get("menuCodeUnlocked"):
+            write_half(svc, UPD_MENU_CODE_ADDR, UPD_MENU_CODE_UNLOCKED)
+            if read_half(svc, UPD_MENU_CODE_ADDR) != UPD_MENU_CODE_UNLOCKED:
+                raise RuntimeError("回读校验不一致 0x%08X：期望 0x%04X"
+                                   % (UPD_MENU_CODE_ADDR, UPD_MENU_CODE_UNLOCKED))
+        print("PROGRESS 7 %d" % total, flush=True)
+    else:
+        total = 2
+        if status.get("switchOn"):
+            write_half(svc, UPD_SWITCH_ADDR, UPD_SWITCH_OFF)
+            if read_half(svc, UPD_SWITCH_ADDR) != UPD_SWITCH_OFF:
+                raise RuntimeError("回读校验不一致 0x%08X：期望 0x0000" % UPD_SWITCH_ADDR)
+        print("PROGRESS 1 %d" % total, flush=True)
+
+        if status.get("menuCodeUnlocked"):
+            write_half(svc, UPD_MENU_CODE_ADDR, UPD_MENU_CODE_STOCK)
+            if read_half(svc, UPD_MENU_CODE_ADDR) != UPD_MENU_CODE_STOCK:
+                raise RuntimeError("回读校验不一致 0x%08X：期望 0x%04X"
+                                   % (UPD_MENU_CODE_ADDR, UPD_MENU_CODE_STOCK))
+        print("PROGRESS 2 %d" % total, flush=True)
+
+    after = inspect_update_bypass(svc)
+    return {"ok": True, "updateBypass": after}
+
+
 def entry_problem(raw, idx):
     """Why a 32-byte sound-table entry does not look like entry idx (None if it does)."""
     entry_id, addr = struct.unpack_from("<II", raw, 0)
@@ -509,6 +703,7 @@ def cmd_status():
             "body_version": "0x%04X" % ver,
             "unlock": inspect_unlock(svc),
             "lut": inspect_lut(svc),
+            "updateBypass": inspect_update_bypass(svc),
         }))
     except Exception as exc:
         print(json.dumps({"connected": True, "error": str(exc)}))
@@ -675,6 +870,14 @@ def cmd_upload_lut(slot, beef_path):
         svc.close()
 
 
+def cmd_set_update_bypass(enable):
+    svc = protocol().Service(settle=0.002)
+    try:
+        print(json.dumps(apply_update_bypass(svc, enable)))
+    finally:
+        svc.close()
+
+
 def cmd_scan(start=SCRATCH_START, length=SCRATCH_END - SCRATCH_START):
     """Read-only: map which 1 KiB blocks after the scratch base are free."""
     if (start % 1024 or length <= 0 or length % 1024
@@ -694,16 +897,104 @@ def cmd_scan(start=SCRATCH_START, length=SCRATCH_END - SCRATCH_START):
         svc.close()
 
 
+def validate_dump_range(start, length):
+    if (type(start) is not int or type(length) is not int
+            or start % 1024 != 0 or length <= 0 or length % 1024 != 0
+            or start < DRAM_START or start + length > DRAM_END
+            or length > MAX_DUMP_BYTES):
+        raise ValueError(
+            "dump range must be 1 KiB aligned within 0x%08X..0x%08X and at most %d MiB"
+            % (DRAM_START, DRAM_END, MAX_DUMP_BYTES // (1024 * 1024))
+        )
+    return start, length
+
+
+def read_identify_optional(svc):
+    """Best-effort read of the 32-byte 0x38 service identify area (0x20: 0x3F80..0x3F8F)."""
+    transport = protocol()
+    build_0x38 = getattr(transport, "build_0x38", None)
+    if build_0x38 is None:
+        return None
+    try:
+        raw = bytearray()
+        for idx in range(0x3F80, 0x3F90):
+            reply = svc.exchange(build_0x38(idx))
+            if (len(reply) == 16 and reply[0] == 0x08 and reply[1:3] == b"\x00\xff"
+                    and reply[3] == 0x36
+                    and reply[14] == (sum(reply[1:-2]) & 0xFF) and reply[15] == 0):
+                raw += reply[4:6]
+            else:
+                return None
+        return {
+            "hex": raw.hex(),
+            "ascii": "".join(chr(b) if 32 <= b < 127 else "." for b in raw),
+        }
+    except Exception:
+        return None
+
+
+def cmd_dump_mem(start, length, out_path, include_identify=False):
+    """Read-only: dump a 1 KiB aligned physical DRAM range directly to a binary file."""
+    validate_dump_range(start, length)
+    if not out_path:
+        raise ValueError("output path is required")
+    parent = os.path.dirname(os.path.abspath(out_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    svc = protocol().Service(settle=0.002)
+    tmp_path = out_path + ".tmp"
+    try:
+        ver = read_body_version(svc)
+        identify = read_identify_optional(svc) if include_identify else None
+        total = length // 1024
+        digest = hashlib.sha256()
+        with open(tmp_path, "wb") as fh:
+            for i in range(total):
+                block = read_bytes(svc, start + i * 1024, 1024)
+                fh.write(block)
+                digest.update(block)
+                if (i + 1) % 16 == 0 or i + 1 == total:
+                    print("PROGRESS %d %d" % (i + 1, total), flush=True)
+        os.replace(tmp_path, out_path)
+        result = {
+            "ok": True,
+            "path": os.path.abspath(out_path),
+            "start": "0x%08X" % start,
+            "end": "0x%08X" % (start + length),
+            "length": length,
+            "sha256": digest.hexdigest(),
+            "body_version": "0x%04X" % ver,
+        }
+        if identify is not None:
+            result["identify"] = identify
+        print(json.dumps(result))
+    except Exception:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+    finally:
+        svc.close()
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["status", "dump", "apply", "apply-id", "apply-slot",
-                                    "restore", "restore-id", "scan", "set-unlock", "set-lut", "upload-lut"])
+    ap.add_argument("cmd", choices=["status", "dump", "dump-mem", "apply", "apply-id", "apply-slot",
+                                    "restore", "restore-id", "scan", "set-unlock", "set-lut",
+                                    "upload-lut", "set-update-bypass"])
     ap.add_argument("args", nargs="*")
     a = ap.parse_args()
     if a.cmd == "status":
         cmd_status()
     elif a.cmd == "dump":
         cmd_dump()
+    elif a.cmd == "dump-mem":
+        if len(a.args) not in (3, 4):
+            raise ValueError("dump-mem requires <start> <length> <out-file> [include_identify:0|1]")
+        include_id = len(a.args) == 4 and a.args[3] == "1"
+        cmd_dump_mem(int(a.args[0], 0), int(a.args[1], 0), a.args[2], include_identify=include_id)
     elif a.cmd == "scan":
         cmd_scan(*(int(x, 0) for x in a.args[:2]))
     elif a.cmd == "apply":
@@ -731,6 +1022,10 @@ def main():
         if len(a.args) != 2:
             raise ValueError("upload-lut requires <slot 0..4> <beef-file>")
         cmd_upload_lut(int(a.args[0]), a.args[1])
+    elif a.cmd == "set-update-bypass":
+        if len(a.args) != 1 or a.args[0] not in ("0", "1"):
+            raise ValueError("set-update-bypass requires 0 or 1")
+        cmd_set_update_bypass(a.args[0] == "1")
     else:
         cmd_restore_id(int(a.args[0]), a.args[1])
 

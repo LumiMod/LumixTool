@@ -60,7 +60,10 @@ test('mock defaults to a connected camera and exposes every connection scenario 
   assert.deepEqual(await runtime.status(), { connected: true, model: 'DC-S5', body_version: '0x0290', custom: false, verified: true, table_problem: null,
     unlock: { totalAnchors: 13, totalPatches: 19, verifiedAnchors: 13, supported: true, firmware: 'MC801 2.9',
       unlocked: false, fullyUnlocked: false, stock: true, unlockedWords: 2 },
-    lut: { supported: true, firmware: 'MC801 2.9', enabled: false, mode: 'stock', playbackFix: false, viewAssistMonitor: 1, activeLutId: 1 } });
+    lut: { supported: true, firmware: 'MC801 2.9', enabled: false, mode: 'stock', playbackFix: false, viewAssistMonitor: 1, activeLutId: 1 },
+    updateBypass: { supported: true, firmware: 'MC801 2.9', switchOn: false, codeState: 'stock', verifyBypassed: false,
+      menuCodeUnlocked: false, btnState: 2, menuUnlocked: false, blockingGates: ['USB/服务模式禁止更新标志 (0x88AA0DE4=1)'],
+      readyToFlash: false, canRestore: false, codeRaw: '0xD021', switchRaw: '0x0000', menuCodeRaw: '0x2102' } });
   assert.equal((await runtime.environment()).python, 'Mock · 无需 Python');
   runtime.configureMock({ scenario: 'disconnected' });
   assert.deepEqual(await runtime.status(), { connected: false });
@@ -155,6 +158,7 @@ test('Python transport preserves existing arguments and parses fragmented progre
     module: { exports: {} }, process, Buffer, setTimeout, clearTimeout,
     require: name => name === 'node:child_process' ? { spawn }
       : name === './driver' ? require('../driver')
+      : name === './firmware-safety' ? require('../firmware-safety')
       : name === './mock-sound-table.json' ? require('../mock-sound-table.json')
       : name === './memory.mjs' ? require('../memory.mjs') : require(name),
   };

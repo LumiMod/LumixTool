@@ -42,6 +42,7 @@ const TOOL_I18N = {
   'focus-sound': { title: 'nav.sounds', desc: 'nav.soundsDesc', scope: 'nav.soundsScope' },
   memory: { title: 'nav.memory', desc: 'nav.memoryDesc', scope: 'nav.memoryScope' },
   'open-gate': { title: 'nav.openGate', desc: 'nav.openGateDesc', scope: 'nav.openGateScope' },
+  'firmware-update': { title: 'nav.firmwareUpdate', desc: 'nav.firmwareUpdateDesc', scope: 'nav.firmwareUpdateScope' },
 };
 
 function DesktopApp() {

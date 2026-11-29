@@ -1,9 +1,11 @@
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { StringDecoder } = require('node:string_decoder');
 const { DriverManager, DRIVER_SCENARIOS, DRIVER_RESULTS } = require('./driver');
+const { verifyFirmwareFile } = require('./firmware-safety');
 const mockTable = require('./mock-sound-table.json');
 const { START, END, BLOCK, TAIL_BYTES, validMap, liveRegions, planAllocation, markRange, mockMemoryMap, hexAddress } = require('./memory.mjs');
 const SCRATCH_VIRTUAL = START - 0x80000000;
@@ -14,6 +16,30 @@ const isScratch = addr => Number(addr) >= SCRATCH_VIRTUAL && Number(addr) < END 
 const isStockAddress = addr => Number(addr) >= 0x06280000 && Number(addr) < 0x07280000;
 const validIndex = index => Number.isInteger(index) && index >= 0 && index < 28;
 const validHex = hex => typeof hex === 'string' && /^[0-9a-f]{64}$/i.test(hex);
+const DRAM_START = 0x80000000;
+const DRAM_END = 0xA0000000;
+const MAX_DUMP_BYTES = 64 * 1024 * 1024;
+const CALIBRATION_START = 0x862A0000;
+const CALIBRATION_LENGTH = 0x80000;
+const CALIBRATION_PARTITIONS = [
+  { id: 'eep_ow_a', file: 'eep_ow_a_0x862A0000.bin', offset: 0x00000, start: 0x862A0000, length: 0x20000, label: '用户覆写区 A (eep_ow_a)' },
+  { id: 'eep_ow_b', file: 'eep_ow_b_0x862C0000.bin', offset: 0x20000, start: 0x862C0000, length: 0x20000, label: '用户覆写区 B (eep_ow_b)' },
+  { id: 'eep_adj',  file: 'eep_adj_0x862E0000.bin',  offset: 0x40000, start: 0x862E0000, length: 0x20000, label: '工厂校准区 (eep_adj)' },
+  { id: 'eep_fix',  file: 'eep_fix_0x86300000.bin',  offset: 0x60000, start: 0x86300000, length: 0x20000, label: '工厂固定区 (eep_fix)' },
+];
+
+function validateDumpRange(start, length) {
+  if (!Number.isInteger(start) || !Number.isInteger(length)
+      || start % BLOCK !== 0 || length <= 0 || length % BLOCK !== 0
+      || start < DRAM_START || start + length > DRAM_END || length > MAX_DUMP_BYTES) {
+    throw new Error(`地址范围无效：必须按 1 KiB 对齐，位于 0x80000000–0xA0000000 内且单次不超过 ${MAX_DUMP_BYTES / 1048576} MiB。`);
+  }
+}
+
+function formatTimestamp(date = new Date()) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
 
 function pcmBuffer(payload) {
   if (!payload || !Number.isInteger(payload.samples) || payload.samples < 1 || payload.samples > 132300) {
@@ -55,6 +81,7 @@ class Runtime {
     this.mockState = {
       scenario: 'connected', failNext: false, custom: false, unlock: false,
       lut: { enabled: false, mode: 'stock', playbackFix: false },
+      updateBypass: false,
       driverScenario: 'ok', driverResult: 'success',
     };
     this.driver = new DriverManager({ platform, mock, mockState: this.mockState });
@@ -201,6 +228,129 @@ class Runtime {
     } finally { this.progressPhase = null; }
   }
 
+  async dumpMemory({ start, length, outPath, phase = 'dump-mem', includeIdentify = false } = {}) {
+    try { validateDumpRange(start, length); }
+    catch (error) { return { ok: false, error: error.message }; }
+    if (typeof outPath !== 'string' || !path.isAbsolute(outPath)) {
+      return { ok: false, error: '输出文件路径无效。' };
+    }
+    const t0 = Date.now();
+    const totalBlocks = length / BLOCK;
+    this.progressPhase = phase;
+    this.emitProgress({ done: 0, total: totalBlocks });
+    try {
+      if (this.mock) {
+        if (!['connected', 'region-not-free', 'unverified'].includes(this.mockState.scenario)) {
+          return { ok: false, error: '模拟设备未就绪，请先连接相机。' };
+        }
+        const steps = 10;
+        for (let step = 1; step <= steps; step++) {
+          await new Promise(resolve => setTimeout(resolve, 40));
+          this.emitProgress({ done: Math.round(totalBlocks * step / steps), total: totalBlocks });
+        }
+        const buf = Buffer.alloc(length);
+        for (let off = 0; off < length; off += BLOCK) {
+          const addr = start + off;
+          if (addr >= START && addr + BLOCK <= END && this.mockRam) {
+            this.mockRam.copy(buf, off, addr - START, addr - START + BLOCK);
+          } else {
+            buf.write(`LMXTDUMP:${hexAddress(addr)}`, off, 'ascii');
+          }
+        }
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, buf);
+        const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+        const bodyVersion = this.mockState.scenario === 'unverified' ? '0x0280' : '0x0290';
+        const res = {
+          ok: true,
+          path: outPath,
+          start: hexAddress(start),
+          end: hexAddress(start + length),
+          length,
+          sha256,
+          body_version: bodyVersion,
+          elapsedMs: Date.now() - t0,
+        };
+        if (includeIdentify) {
+          const idBuf = Buffer.alloc(32, 0);
+          idBuf.write('MC801 MOCK CALIBRATION', 0, 'ascii');
+          res.identify = { hex: idBuf.toString('hex'), ascii: idBuf.toString('ascii').replace(/[^\x20-\x7e]/g, '.') };
+        }
+        return res;
+      }
+      if (this.platform !== 'win32') return { ok: false, error: '实机读取需要 Windows WinUSB 环境。' };
+      const res = await this.run(['dump-mem', hexAddress(start), String(length), outPath, includeIdentify ? '1' : '0']);
+      return res.ok ? { ...res, elapsedMs: Date.now() - t0 } : res;
+    } finally { this.progressPhase = null; }
+  }
+
+  async dumpCalibration({ outDir } = {}) {
+    if (typeof outDir !== 'string' || !path.isAbsolute(outDir)) {
+      return { ok: false, error: '请选择有效的备份目录。' };
+    }
+    const t0 = Date.now();
+    const targetDir = path.join(outDir, `DC-S5-calibration-${formatTimestamp()}`);
+    const combinedName = 'eeprom_all_0x862A0000_512KiB.bin';
+    const combinedPath = path.join(targetDir, combinedName);
+    const dumped = await this.dumpMemory({
+      start: CALIBRATION_START,
+      length: CALIBRATION_LENGTH,
+      outPath: combinedPath,
+      phase: 'dump-cal',
+      includeIdentify: true,
+    });
+    if (!dumped.ok) {
+      try { fs.rmSync(targetDir, { recursive: true, force: true }); } catch {}
+      return dumped;
+    }
+    const raw = fs.readFileSync(combinedPath);
+    const partitions = CALIBRATION_PARTITIONS.map(part => {
+      const slice = raw.subarray(part.offset, part.offset + part.length);
+      const filePath = path.join(targetDir, part.file);
+      fs.writeFileSync(filePath, slice);
+      const sha256 = crypto.createHash('sha256').update(slice).digest('hex');
+      return {
+        id: part.id,
+        label: part.label,
+        file: part.file,
+        path: filePath,
+        start: hexAddress(part.start),
+        end: hexAddress(part.start + part.length),
+        length: part.length,
+        sha256,
+      };
+    });
+    const manifest = {
+      tool: 'LumixTool',
+      model: 'DC-S5 (MC801)',
+      bodyVersion: dumped.body_version || null,
+      createdAt: new Date().toISOString(),
+      note: 'Read-only RAM mirror backup of DC-S5 EEPROM/calibration regions (0x862A0000..0x86320000).',
+      identify: dumped.identify || null,
+      combined: {
+        file: combinedName,
+        start: dumped.start,
+        end: dumped.end,
+        length: dumped.length,
+        sha256: dumped.sha256,
+      },
+      partitions: partitions.map(({ path: _p, ...rest }) => rest),
+    };
+    const manifestPath = path.join(targetDir, 'manifest.json');
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+    return {
+      ok: true,
+      dir: targetDir,
+      manifestPath,
+      bodyVersion: dumped.body_version || null,
+      identify: dumped.identify || null,
+      totalBytes: dumped.length,
+      elapsedMs: Date.now() - t0,
+      combined: manifest.combined,
+      partitions,
+    };
+  }
+
   // Open-gate unlock is 19 RAM halfwords. The backend verifies 13 firmware
   // anchors before its first write, so unsupported bodies are refused untouched.
   async setUnlock(enable) {
@@ -296,6 +446,75 @@ class Runtime {
       this.progressPhase = null;
       fs.rmSync(directory, { recursive: true, force: true });
     }
+  }
+
+  mockUpdateBypassInfo(scenario = this.mockState.scenario, enabled = !!this.mockState.updateBypass) {
+    if (scenario === 'unverified') {
+      return {
+        supported: false,
+        firmware: 'MC801 2.9',
+        switchOn: false,
+        codeState: 'unknown',
+        verifyBypassed: false,
+        menuCodeUnlocked: false,
+        btnState: 2,
+        menuUnlocked: false,
+        blockingGates: [],
+        readyToFlash: false,
+        canRestore: false,
+        error: '固件特征不匹配，仅支持初代 DC-S5 (MC801) 官方固件 2.9',
+      };
+    }
+    return {
+      supported: true,
+      firmware: 'MC801 2.9',
+      switchOn: enabled,
+      codeState: 'stock',
+      verifyBypassed: enabled,
+      menuCodeUnlocked: enabled,
+      btnState: enabled ? 4 : 2,
+      menuUnlocked: enabled,
+      blockingGates: enabled ? [] : ['USB/服务模式禁止更新标志 (0x88AA0DE4=1)'],
+      readyToFlash: enabled,
+      canRestore: enabled,
+      codeRaw: '0xD021',
+      switchRaw: enabled ? '0x0001' : '0x0000',
+      menuCodeRaw: enabled ? '0x2104' : '0x2102',
+    };
+  }
+
+  async setUpdateBypass(enable) {
+    if (typeof enable !== 'boolean') return { ok: false, error: '固件更新解锁参数无效。' };
+    if (this.mock) {
+      if (this.mockState.scenario === 'unverified') {
+        return { ok: false, supported: false, error: '固件特征不匹配，仅支持初代 DC-S5 (MC801) 官方固件 2.9' };
+      }
+      if (!['connected', 'region-not-free'].includes(this.mockState.scenario)) {
+        return { ok: false, error: '模拟设备未就绪，请先连接相机。' };
+      }
+      this.progressPhase = enable ? 'update-bypass' : 'update-restore';
+      try {
+        const total = enable ? 7 : 2;
+        for (let step = 1; step <= total; step++) {
+          await new Promise(resolve => setTimeout(resolve, 60));
+          this.emitProgress({ done: step, total });
+        }
+        this.mockState.updateBypass = enable;
+        return { ok: true, updateBypass: this.mockUpdateBypassInfo(this.mockState.scenario, enable) };
+      } finally { this.progressPhase = null; }
+    }
+    if (this.platform !== 'win32') return { ok: false, error: '实机解锁需要 Windows WinUSB 环境。' };
+    this.progressPhase = enable ? 'update-bypass' : 'update-restore';
+    try { return await this.run(['set-update-bypass', enable ? '1' : '0']); }
+    finally { this.progressPhase = null; }
+  }
+
+  async verifyFirmware(filePath, options = {}) {
+    return verifyFirmwareFile(filePath, {
+      strict: options?.strict === true,
+      allowNoGate: options?.allowNoGate === true,
+      allowPartitions: Array.isArray(options?.allowPartitions) ? options.allowPartitions : [],
+    });
   }
 
   renameSound({ version, index, label } = {}) {
@@ -406,8 +625,9 @@ class Runtime {
         activeLutId: 1,
         ...(scenario === 'unverified' ? { error: '固件特征不匹配，仅支持初代 DC-S5 (MC801) 官方固件 2.9' } : {}),
       };
-      if (scenario === 'unverified') return { connected: true, model: 'DC-S5', body_version: '0x0280', custom, verified: false, table_problem: null, unlock: unlockInfo, lut: lutInfo };
-      return { connected: true, model: 'DC-S5', body_version: '0x0290', custom, verified: true, table_problem: null, unlock: unlockInfo, lut: lutInfo };
+      const updateBypassInfo = this.mockUpdateBypassInfo(scenario, !!this.mockState.updateBypass);
+      if (scenario === 'unverified') return { connected: true, model: 'DC-S5', body_version: '0x0280', custom, verified: false, table_problem: null, unlock: unlockInfo, lut: lutInfo, updateBypass: updateBypassInfo };
+      return { connected: true, model: 'DC-S5', body_version: '0x0290', custom, verified: true, table_problem: null, unlock: unlockInfo, lut: lutInfo, updateBypass: updateBypassInfo };
     }
     if (!await this.findPython()) return { connected: false, pythonMissing: true, error: '未找到 Python 3，请在设置中指定路径。' };
     // The existing backend imports winreg/WinUSB. Do not run it on macOS/Linux.

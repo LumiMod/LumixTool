@@ -1,0 +1,94 @@
+.fw-update .ant-card-body {
+  padding-top: 18px;
+}
+
+.fw-notes {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  line-height: 1.85;
+}
+
+.fw-notes li + li {
+  margin-top: 2px;
+}
+
+.fw-dropzone {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 18px 20px;
+  border: 1.5px dashed var(--stroke, #d9d9d9);
+  border-radius: 8px;
+  background: var(--rail, #fafafa);
+  transition: border-color .15s ease, background .15s ease;
+}
+
+.fw-dropzone.is-dragover {
+  border-color: var(--accent, #0067b8);
+  background: var(--tint, #eaf3fc);
+}
+
+.fw-dropzone__icon {
+  font-size: 28px;
+  color: var(--accent, #0067b8);
+  flex: none;
+}
+
+.fw-dropzone__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 220px;
+  flex: 1 1 260px;
+  overflow-wrap: anywhere;
+}
+
+.fw-verifying {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.fw-result {
+  margin-top: 16px;
+}
+
+.fw-fail-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  line-height: 1.75;
+}
+
+.fw-stage__title {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.fw-check-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fw-check-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.55;
+}
+
+.fw-check-list .ant-tag {
+  flex: none;
+  margin-inline-end: 0;
+  margin-top: 2px;
+}
+
+.fw-addr-line {
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 12px;
+}

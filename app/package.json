@@ -32,6 +32,7 @@
       "main.js",
       "preload.js",
       "runtime.js",
+      "firmware-safety.js",
       "memory.mjs",
       "driver.js",
       "mock-sound-table.json",

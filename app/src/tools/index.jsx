@@ -1,8 +1,9 @@
-import { BgColorsOutlined, DatabaseOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons';
+import { BgColorsOutlined, DatabaseOutlined, SafetyCertificateOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons';
 import OpenGate from './OpenGate';
 import LutDirect from './lut/LutDirect';
 import Sounds from './sounds/Sounds';
 import Memory from './memory/Memory';
+import FirmwareUpdate from './firmware/FirmwareUpdate';
 
 export const tools = [
   {
@@ -24,9 +25,9 @@ export const tools = [
   },
   {
     id: 'memory',
-    title: '内存诊断',
+    title: '内存诊断与备份',
     icon: <DatabaseOutlined />,
-    description: '只读扫描相机 RAM 暂存区，查看哪些区域可安全写入',
+    description: '只读备份设备校准区 EEPROM、导出任意 RAM 内存 Dump，或扫描音效暂存区。',
     scope: '只读 · DC-S5',
     component: Memory,
   },
@@ -37,5 +38,14 @@ export const tools = [
     description: '解锁 DC-S5 的 6K 3:2、5.9K 16:9 与不限时录制，或一键恢复原厂默认。',
     scope: '写入 RAM · DC-S5',
     component: OpenGate,
+  },
+  {
+    id: 'firmware-update',
+    title: '固件安全更新',
+    icon: <SafetyCertificateOutlined />,
+    description: 'Safe Update 校验固件 .bin 防变砖安全红线，并一键解锁机身固件刷新。',
+    scope: '校验 + RAM · DC-S5 2.9',
+    offline: true,
+    component: FirmwareUpdate,
   },
 ];

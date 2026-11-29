@@ -369,6 +369,138 @@ class UnlockTests(unittest.TestCase):
             self.assertFalse(result['ok'])
 
 
+class UpdateBypassTests(unittest.TestCase):
+    setUp = SlotTests.setUp
+    cli = SlotTests.cli
+
+    def seed_update_bypass(self, code=focus.UPD_CODE_STOCK, switch=focus.UPD_SWITCH_OFF,
+                           menu_code=focus.UPD_MENU_CODE_STOCK, btn_item=0, btn_state=focus.UPD_MENU_GRAY,
+                           gate1=1, gate3=1):
+        self.svc.put(focus.UPD_CODE_ADDR, struct.pack('<H', code))
+        self.svc.put(focus.UPD_SWITCH_ADDR, struct.pack('<H', switch))
+        self.svc.put(focus.UPD_MENU_CODE_ADDR, struct.pack('<H', menu_code))
+        self.svc.put(focus.UPD_MENU_ITEM_ADDR, struct.pack('<H', btn_item))
+        self.svc.put(focus.UPD_MENU_STATE_ADDR, bytes([btn_state, 0]))
+        self.svc.put(focus.UPD_GATE1_BLOCK_ADDR, bytes([gate1, 0]))
+        self.svc.put(focus.UPD_GATE2_USB_2C_ADDR, bytes([0, 0]))
+        # Seed odd address UPD_GATE3_USB_2B_ADDR alongside known even neighbor 0xAB
+        self.svc.put(focus.UPD_GATE3_USB_2B_ADDR - 1, bytes([0xAB, gate3]))
+        self.svc.put(focus.UPD_GATE4_NET_EE0_ADDR, struct.pack('<I', 0))
+        self.svc.put(focus.UPD_GATE5_NET_EDC_ADDR, struct.pack('<I', 0))
+        self.svc.put(focus.UPD_GATE6_PWR_MASK_ADDR, struct.pack('<H', 0))
+        self.svc.put(focus.UPD_GATE7_LOCK_ADDR, bytes([0, 0]))
+
+    def test_inspect_one_click_unlock_preserves_neighbor_byte_and_restores(self):
+        self.seed_update_bypass()
+        before = focus.inspect_update_bypass(self.svc)
+        self.assertTrue(before['supported'])
+        self.assertFalse(before['readyToFlash'])
+        self.assertFalse(before['verifyBypassed'])
+        self.assertFalse(before['menuUnlocked'])
+        self.assertFalse(before['canRestore'])
+        self.assertEqual(len(before['blockingGates']), 2)
+
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            res = focus.apply_update_bypass(self.svc, True)
+        self.assertTrue(res['ok'])
+        self.assertEqual(output.getvalue().splitlines()[-1], 'PROGRESS 7 7')
+        after = res['updateBypass']
+        self.assertTrue(after['readyToFlash'])
+        self.assertTrue(after['verifyBypassed'])
+        self.assertTrue(after['switchOn'])
+        self.assertTrue(after['menuUnlocked'])
+        self.assertTrue(after['canRestore'])
+        self.assertEqual(after['blockingGates'], [])
+        self.assertEqual(self.svc.get(focus.UPD_SWITCH_ADDR, 2), struct.pack('<H', 1))
+        self.assertEqual(self.svc.get(focus.UPD_MENU_CODE_ADDR, 2), struct.pack('<H', focus.UPD_MENU_CODE_UNLOCKED))
+        self.assertEqual(self.svc.get(focus.UPD_MENU_STATE_ADDR, 1), bytes([focus.UPD_MENU_ENABLED]))
+        self.assertEqual(self.svc.get(focus.UPD_GATE3_USB_2B_ADDR - 1, 2), bytes([0xAB, 0]))
+
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            res2 = focus.apply_update_bypass(self.svc, False)
+        self.assertTrue(res2['ok'])
+        self.assertEqual(output.getvalue().splitlines()[-1], 'PROGRESS 2 2')
+        restored = res2['updateBypass']
+        self.assertFalse(restored['verifyBypassed'])
+        self.assertFalse(restored['canRestore'])
+        self.assertFalse(restored['readyToFlash'])
+        self.assertEqual(self.svc.get(focus.UPD_SWITCH_ADDR, 2), struct.pack('<H', 0))
+        self.assertEqual(self.svc.get(focus.UPD_MENU_CODE_ADDR, 2), struct.pack('<H', focus.UPD_MENU_CODE_STOCK))
+
+    def test_anchor_mismatch_refuses_without_writing(self):
+        self.seed_update_bypass(code=0x1234)
+        with self.assertRaises(focus.UnsupportedFirmware):
+            focus.apply_update_bypass(self.svc, True)
+        self.assertEqual(self.svc.writes, [])
+
+        self.seed_update_bypass(menu_code=0x9999)
+        with self.assertRaises(focus.UnsupportedFirmware):
+            focus.apply_update_bypass(self.svc, True)
+        self.assertEqual(self.svc.writes, [])
+
+        self.seed_update_bypass(btn_item=1)
+        with self.assertRaises(focus.UnsupportedFirmware):
+            focus.apply_update_bypass(self.svc, True)
+        self.assertEqual(self.svc.writes, [])
+
+    def test_cli_set_update_bypass_and_status(self):
+        self.seed_update_bypass()
+        lines = self.cli(['status'])
+        status = json.loads(lines[-1])
+        self.assertTrue(status['updateBypass']['supported'])
+        self.assertFalse(status['updateBypass']['readyToFlash'])
+
+        lines = self.cli(['set-update-bypass', '1'])
+        self.assertTrue(json.loads(lines[-1])['ok'])
+        self.assertEqual(self.svc.get(focus.UPD_SWITCH_ADDR, 2), struct.pack('<H', 1))
+
+        lines = self.cli(['set-update-bypass', '0'])
+        self.assertTrue(json.loads(lines[-1])['ok'])
+        self.assertEqual(self.svc.get(focus.UPD_SWITCH_ADDR, 2), struct.pack('<H', 0))
+
+        for bad in (['set-update-bypass', '2'], ['set-update-bypass']):
+            self.assertFalse(json.loads(self.cli(bad)[-1])['ok'])
+
+
+class DumpMemTests(unittest.TestCase):
+    setUp = SlotTests.setUp
+    cli = SlotTests.cli
+
+    def test_dump_mem_writes_exact_bytes_sha256_and_never_writes_camera(self):
+        self.svc.put(0x862E0000, b'CALIB_ADJ_DATA' + b'\x00' * 1010)
+        self.svc.put(0x862E0400, b'\xA5' * 1024)
+        out_path = os.path.join(self.directory.name, 'sub', 'eep_adj.bin')
+        lines = self.cli(['dump-mem', '0x862E0000', '2048', out_path])
+        self.assertEqual(lines[0], 'PROGRESS 2 2')
+        res = json.loads(lines[-1])
+        self.assertTrue(res['ok'])
+        self.assertEqual(res['start'], '0x862E0000')
+        self.assertEqual(res['end'], '0x862E0800')
+        self.assertEqual(res['length'], 2048)
+        self.assertEqual(res['body_version'], '0x0290')
+        self.assertEqual(self.svc.writes, [])
+        with open(out_path, 'rb') as fh:
+            data = fh.read()
+        self.assertEqual(len(data), 2048)
+        self.assertTrue(data.startswith(b'CALIB_ADJ_DATA'))
+        self.assertEqual(data[1024:], b'\xA5' * 1024)
+
+    def test_dump_mem_rejects_misaligned_or_out_of_dram_before_opening_device(self):
+        out_path = os.path.join(self.directory.name, 'bad.bin')
+        for start, length in [
+            ('0x7FFFFC00', '1024'),
+            ('0x862E0001', '1024'),
+            ('0x862E0000', '0'),
+            ('0x862E0000', '512'),
+            ('0x9FFFFC00', '2048'),
+            ('0x80000000', str(65 * 1024 * 1024)),
+        ]:
+            with patch.object(self.transport, 'Service') as service:
+                lines = self.cli(['dump-mem', start, length, out_path])
+                self.assertFalse(json.loads(lines[-1])['ok'])
+                service.assert_not_called()
+
+
 class StatusErrorTest(unittest.TestCase):
     def test_status_reports_why_the_device_could_not_be_opened(self):
         def refuse(**_kwargs):

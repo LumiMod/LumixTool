@@ -119,6 +119,39 @@ ipcMain.handle('pick-audio', async () => {
   });
   return result.canceled ? null : result.filePaths[0] || null;
 });
+ipcMain.handle('pick-firmware', async () => {
+  const result = await dialog.showOpenDialog(win, {
+    title: '选择待校验的 S5 固件文件 (.bin / .upd)', properties: ['openFile'],
+    filters: [
+      { name: 'LUMIX 固件文件', extensions: ['bin', 'upd', 'BIN', 'UPD'] },
+      { name: '所有文件', extensions: ['*'] },
+    ],
+  });
+  if (result.canceled || !result.filePaths[0]) return null;
+  const filePath = result.filePaths[0];
+  try {
+    const stat = await fs.promises.stat(filePath);
+    return { path: filePath, name: path.basename(filePath), size: stat.size };
+  } catch {
+    return { path: filePath, name: path.basename(filePath), size: 0 };
+  }
+});
+ipcMain.handle('verify-firmware', async (_event, filePath, options) => {
+  if (typeof filePath !== 'string' || !path.isAbsolute(filePath)) {
+    return { ok: false, error: '无效的固件文件路径。' };
+  }
+  try {
+    return await runtime.verifyFirmware(filePath, {
+      strict: options?.strict === true,
+      allowNoGate: options?.allowNoGate === true,
+      allowPartitions: Array.isArray(options?.allowPartitions)
+        ? options.allowPartitions.filter(x => typeof x === 'string')
+        : [],
+    });
+  } catch (error) {
+    return { ok: false, error: error.message || String(error) };
+  }
+});
 ipcMain.handle('read-file', async (_event, filename) => {
   if (typeof filename !== 'string' || !path.isAbsolute(filename)) throw new Error('无效的文件路径。');
   const stat = await fs.promises.stat(filename);
@@ -140,7 +173,35 @@ ipcMain.handle('open-external', async (_event, url) => {
 });
 ipcMain.handle('dump', () => deviceOperation('dump', () => runtime.inspect()));
 ipcMain.handle('scan-memory', () => deviceOperation('scan-memory', () => runtime.scanMemory()));
+ipcMain.handle('dump-memory', (_event, options = {}) => deviceOperation('dump-memory', async () => {
+  const start = Number(options?.start);
+  const length = Number(options?.length);
+  if (!Number.isInteger(start) || !Number.isInteger(length) || start < 0x80000000 || length <= 0) {
+    return { ok: false, error: '起始地址或读取长度无效。' };
+  }
+  const kib = Math.round(length / 1024);
+  const startHex = `0x${(start >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
+  const defaultName = typeof options?.suggestedName === 'string' && options.suggestedName.trim()
+    ? options.suggestedName.trim().replace(/[<>:"/\\|?*]+/g, '_')
+    : `DC-S5-ram-${startHex}-${kib}KiB.bin`;
+  const result = await dialog.showSaveDialog(win, {
+    title: '保存相机内存 Dump (.bin)',
+    defaultPath: defaultName,
+    filters: [{ name: '二进制 Dump', extensions: ['bin'] }],
+  });
+  if (result.canceled || !result.filePath) return { ok: true, canceled: true };
+  return runtime.dumpMemory({ start, length, outPath: result.filePath });
+}));
+ipcMain.handle('dump-calibration', () => deviceOperation('dump-calibration', async () => {
+  const result = await dialog.showOpenDialog(win, {
+    title: '选择设备校准区备份保存目录',
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (result.canceled || !result.filePaths?.[0]) return { ok: true, canceled: true };
+  return runtime.dumpCalibration({ outDir: result.filePaths[0] });
+}));
 ipcMain.handle('set-unlock', (_event, enable) => deviceOperation('set-unlock', () => runtime.setUnlock(enable === true)));
+ipcMain.handle('set-update-bypass', (_event, enable) => deviceOperation('set-update-bypass', () => runtime.setUpdateBypass(enable === true)));
 ipcMain.handle('set-lut', (_event, options) => deviceOperation('set-lut', () => runtime.setLut(options || {})));
 ipcMain.handle('upload-lut-slot', (_event, options) => deviceOperation('upload-lut-slot', () => runtime.uploadLutSlot(options || {})));
 ipcMain.handle('save-vlt', async (_event, { filename, content } = {}) => {
