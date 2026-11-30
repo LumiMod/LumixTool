@@ -143,10 +143,12 @@ ipcMain.handle('verify-firmware', async (_event, filePath, options) => {
   try {
     return await runtime.verifyFirmware(filePath, {
       strict: options?.strict === true,
-      allowNoGate: options?.allowNoGate === true,
+      requireGate: options?.requireGate === true,
+      requireUnlockSwitches: options?.requireUnlockSwitches === true,
       allowPartitions: Array.isArray(options?.allowPartitions)
         ? options.allowPartitions.filter(x => typeof x === 'string')
         : [],
+      lang: typeof options?.lang === 'string' ? options.lang : 'zh',
     });
   } catch (error) {
     return { ok: false, error: error.message || String(error) };
@@ -173,16 +175,25 @@ ipcMain.handle('open-external', async (_event, url) => {
 });
 ipcMain.handle('dump', () => deviceOperation('dump', () => runtime.inspect()));
 ipcMain.handle('scan-memory', () => deviceOperation('scan-memory', () => runtime.scanMemory()));
-ipcMain.handle('dump-memory', (_event, options = {}) => deviceOperation('dump-memory', async () => {
-  const start = Number(options?.start);
-  const length = Number(options?.length);
-  if (!Number.isInteger(start) || !Number.isInteger(length) || start < 0x80000000 || length <= 0) {
-    return { ok: false, error: '起始地址或读取长度无效。' };
+const DUMP_BLOCK = 1024;
+const DUMP_DRAM_START = 0x80000000;
+const DUMP_DRAM_END = 0xA0000000;
+const DUMP_MAX_BYTES = 64 * 1024 * 1024;
+
+function validateDumpParams(start, length) {
+  if (!Number.isInteger(start) || !Number.isInteger(length)
+      || start % DUMP_BLOCK !== 0 || length <= 0 || length % DUMP_BLOCK !== 0
+      || start < DUMP_DRAM_START || start + length > DUMP_DRAM_END || length > DUMP_MAX_BYTES) {
+    return `地址范围无效：必须按 1 KiB 对齐，位于 0x80000000–0xA0000000 内且单次不超过 ${DUMP_MAX_BYTES / 1048576} MiB。`;
   }
+  return null;
+}
+
+async function promptDumpMemoryPath(start, length, suggestedName) {
   const kib = Math.round(length / 1024);
   const startHex = `0x${(start >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
-  const defaultName = typeof options?.suggestedName === 'string' && options.suggestedName.trim()
-    ? options.suggestedName.trim().replace(/[<>:"/\\|?*]+/g, '_')
+  const defaultName = typeof suggestedName === 'string' && suggestedName.trim()
+    ? suggestedName.trim().replace(/[<>:"/\\|?*]+/g, '_')
     : `DC-S5-ram-${startHex}-${kib}KiB.bin`;
   const result = await dialog.showSaveDialog(win, {
     title: '保存相机内存 Dump (.bin)',
@@ -190,16 +201,64 @@ ipcMain.handle('dump-memory', (_event, options = {}) => deviceOperation('dump-me
     filters: [{ name: '二进制 Dump', extensions: ['bin'] }],
   });
   if (result.canceled || !result.filePath) return { ok: true, canceled: true };
-  return runtime.dumpMemory({ start, length, outPath: result.filePath });
-}));
-ipcMain.handle('dump-calibration', () => deviceOperation('dump-calibration', async () => {
+  return { ok: true, path: result.filePath };
+}
+
+ipcMain.handle('pick-dump-memory-path', async (_event, options = {}) => {
+  if (operation && operation !== 'status') return { ok: false, busy: true, error: '另一个操作正在进行，请等待完成。' };
+  const start = Number(options?.start);
+  const length = Number(options?.length);
+  const rangeError = validateDumpParams(start, length);
+  if (rangeError) return { ok: false, error: rangeError };
+  return promptDumpMemoryPath(start, length, options?.suggestedName);
+});
+
+ipcMain.handle('pick-calibration-dir', async () => {
+  if (operation && operation !== 'status') return { ok: false, busy: true, error: '另一个操作正在进行，请等待完成。' };
   const result = await dialog.showOpenDialog(win, {
     title: '选择设备校准区备份保存目录',
     properties: ['openDirectory', 'createDirectory'],
   });
   if (result.canceled || !result.filePaths?.[0]) return { ok: true, canceled: true };
-  return runtime.dumpCalibration({ outDir: result.filePaths[0] });
-}));
+  return { ok: true, dir: result.filePaths[0] };
+});
+
+ipcMain.handle('dump-memory', async (_event, options = {}) => {
+  const start = Number(options?.start);
+  const length = Number(options?.length);
+  const rangeError = validateDumpParams(start, length);
+  if (rangeError) return { ok: false, error: rangeError };
+  let outPath = options?.outPath;
+  if (outPath != null) {
+    if (typeof outPath !== 'string' || !path.isAbsolute(outPath)) {
+      return { ok: false, error: '输出文件路径无效。' };
+    }
+  } else {
+    if (operation) return { ok: false, busy: true, error: '另一个操作正在进行，请等待完成。' };
+    const picked = await promptDumpMemoryPath(start, length, options?.suggestedName);
+    if (picked.canceled || !picked.path) return { ok: true, canceled: true };
+    outPath = picked.path;
+  }
+  return deviceOperation('dump-memory', () => runtime.dumpMemory({ start, length, outPath }));
+});
+
+ipcMain.handle('dump-calibration', async (_event, options = {}) => {
+  let outDir = options?.outDir;
+  if (outDir != null) {
+    if (typeof outDir !== 'string' || !path.isAbsolute(outDir)) {
+      return { ok: false, error: '请选择有效的备份目录。' };
+    }
+  } else {
+    if (operation) return { ok: false, busy: true, error: '另一个操作正在进行，请等待完成。' };
+    const result = await dialog.showOpenDialog(win, {
+      title: '选择设备校准区备份保存目录',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths?.[0]) return { ok: true, canceled: true };
+    outDir = result.filePaths[0];
+  }
+  return deviceOperation('dump-calibration', () => runtime.dumpCalibration({ outDir }));
+});
 ipcMain.handle('set-unlock', (_event, enable) => deviceOperation('set-unlock', () => runtime.setUnlock(enable === true)));
 ipcMain.handle('set-update-bypass', (_event, enable) => deviceOperation('set-update-bypass', () => runtime.setUpdateBypass(enable === true)));
 ipcMain.handle('set-lut', (_event, options) => deviceOperation('set-lut', () => runtime.setLut(options || {})));

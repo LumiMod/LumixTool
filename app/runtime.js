@@ -228,7 +228,7 @@ class Runtime {
     } finally { this.progressPhase = null; }
   }
 
-  async dumpMemory({ start, length, outPath, phase = 'dump-mem', includeIdentify = false } = {}) {
+  async dumpMemory({ start, length, outPath, phase = 'dump-mem', includeIdentify = false, requireV29 = false } = {}) {
     try { validateDumpRange(start, length); }
     catch (error) { return { ok: false, error: error.message }; }
     if (typeof outPath !== 'string' || !path.isAbsolute(outPath)) {
@@ -240,6 +240,12 @@ class Runtime {
     this.emitProgress({ done: 0, total: totalBlocks });
     try {
       if (this.mock) {
+        if (requireV29 && this.mockState.scenario === 'unverified') {
+          return {
+            ok: false,
+            error: '一键校准备份仅支持已验证的初代 DC-S5 (MC801) 固件 2.9 (0x0290)；其他机型或固件请改用通用 RAM Dump。',
+          };
+        }
         if (!['connected', 'region-not-free', 'unverified'].includes(this.mockState.scenario)) {
           return { ok: false, error: '模拟设备未就绪，请先连接相机。' };
         }
@@ -279,7 +285,14 @@ class Runtime {
         return res;
       }
       if (this.platform !== 'win32') return { ok: false, error: '实机读取需要 Windows WinUSB 环境。' };
-      const res = await this.run(['dump-mem', hexAddress(start), String(length), outPath, includeIdentify ? '1' : '0']);
+      const res = await this.run([
+        'dump-mem',
+        hexAddress(start),
+        String(length),
+        outPath,
+        includeIdentify ? '1' : '0',
+        requireV29 ? '1' : '0',
+      ]);
       return res.ok ? { ...res, elapsedMs: Date.now() - t0 } : res;
     } finally { this.progressPhase = null; }
   }
@@ -298,10 +311,18 @@ class Runtime {
       outPath: combinedPath,
       phase: 'dump-cal',
       includeIdentify: true,
+      requireV29: true,
     });
     if (!dumped.ok) {
       try { fs.rmSync(targetDir, { recursive: true, force: true }); } catch {}
       return dumped;
+    }
+    if (String(dumped.body_version || '').toLowerCase() !== '0x0290') {
+      try { fs.rmSync(targetDir, { recursive: true, force: true }); } catch {}
+      return {
+        ok: false,
+        error: `一键校准备份仅支持初代 DC-S5 (MC801) 固件 2.9 (0x0290)，当前返回 ${dumped.body_version || '未知版本'}；请改用通用 RAM Dump。`,
+      };
     }
     const raw = fs.readFileSync(combinedPath);
     const partitions = CALIBRATION_PARTITIONS.map(part => {
@@ -460,6 +481,8 @@ class Runtime {
         btnState: 2,
         menuUnlocked: false,
         blockingGates: [],
+        safetyBlockingGates: [],
+        blockingGateDetails: [],
         readyToFlash: false,
         canRestore: false,
         error: '固件特征不匹配，仅支持初代 DC-S5 (MC801) 官方固件 2.9',
@@ -471,15 +494,17 @@ class Runtime {
       switchOn: enabled,
       codeState: 'stock',
       verifyBypassed: enabled,
-      menuCodeUnlocked: enabled,
+      menuCodeUnlocked: false,
       btnState: enabled ? 4 : 2,
       menuUnlocked: enabled,
       blockingGates: enabled ? [] : ['USB/服务模式禁止更新标志 (0x88AA0DE4=1)'],
+      safetyBlockingGates: [],
+      blockingGateDetails: enabled ? [] : [{ id: 'gate1', kind: 'usb', addr: '0x88AA0DE4', value: '1' }],
       readyToFlash: enabled,
       canRestore: enabled,
       codeRaw: '0xD021',
       switchRaw: enabled ? '0x0001' : '0x0000',
-      menuCodeRaw: enabled ? '0x2104' : '0x2102',
+      menuCodeRaw: '0x2102',
     };
   }
 
@@ -494,7 +519,7 @@ class Runtime {
       }
       this.progressPhase = enable ? 'update-bypass' : 'update-restore';
       try {
-        const total = enable ? 7 : 2;
+        const total = enable ? 6 : 3;
         for (let step = 1; step <= total; step++) {
           await new Promise(resolve => setTimeout(resolve, 60));
           this.emitProgress({ done: step, total });
@@ -512,8 +537,10 @@ class Runtime {
   async verifyFirmware(filePath, options = {}) {
     return verifyFirmwareFile(filePath, {
       strict: options?.strict === true,
-      allowNoGate: options?.allowNoGate === true,
+      requireGate: options?.requireGate === true,
+      requireUnlockSwitches: options?.requireUnlockSwitches === true,
       allowPartitions: Array.isArray(options?.allowPartitions) ? options.allowPartitions : [],
+      lang: typeof options?.lang === 'string' ? options.lang : 'zh',
     });
   }
 

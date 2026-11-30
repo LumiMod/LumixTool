@@ -26,13 +26,30 @@ function formatBytes(bytes) {
   return `${bytes.toLocaleString()} B (${mb} MiB)`;
 }
 
+function formatGates(bypass, t, kind = 'all') {
+  const details = Array.isArray(bypass?.blockingGateDetails) ? bypass.blockingGateDetails : [];
+  if (details.length > 0) {
+    const filtered = kind === 'all' ? details : details.filter(item => item.kind === kind);
+    return filtered.map(item => t(`fw.gate.${item.id}`, { addr: item.addr, value: item.value }));
+  }
+  if (kind === 'safety') return Array.isArray(bypass?.safetyBlockingGates) ? bypass.safetyBlockingGates : [];
+  return Array.isArray(bypass?.blockingGates) ? bypass.blockingGates : [];
+}
+
+function switchTagColor(sw, isStockV29) {
+  if (!sw) return 'default';
+  if (sw.state === 'unlocked') return 'success';
+  if (sw.state === 'stock') return isStockV29 ? 'blue' : (sw.ok ? 'warning' : 'error');
+  return sw.ok ? 'success' : 'error';
+}
+
 export default function FirmwareUpdate({ device, navigate }) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const { api, device: cameraInfo = {}, busy, progress, locked, checking, env } = device || {};
 
-  // --- Safe Update .bin verifier state (offline, v2 strict by default) ---
-  const [strictMode, setStrictMode] = useState(true);
-  const [allowNoGate, setAllowNoGate] = useState(false);
+  // --- Safe Update .bin verifier state (offline, generic anti-brick by default) ---
+  const [strictMode, setStrictMode] = useState(false);
+  const [requireGate, setRequireGate] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState('');
@@ -44,18 +61,21 @@ export default function FirmwareUpdate({ device, navigate }) {
   const bypass = cameraInfo?.updateBypass;
   const connected = !!cameraInfo?.connected && !cameraInfo?.error;
   const supported = !!bypass?.supported;
-  const readyToFlash = !!bypass?.readyToFlash;
+  const safetyGates = formatGates(bypass, t, 'safety');
+  const allBlockingGates = formatGates(bypass, t, 'all');
+  const hasSafetyBlocking = safetyGates.length > 0;
+  const readyToFlash = !!bypass?.readyToFlash && !hasSafetyBlocking;
   const canRestore = !!bypass?.canRestore;
   const working = busy?.tool === 'firmware-update';
   const actionDisabled = !!locked || working;
 
-  async function runVerify(filePath, strict = strictMode, meta = null, noGate = allowNoGate) {
+  async function runVerify(filePath, strict = strictMode, meta = null, needGate = requireGate) {
     if (!api?.verifyFirmware || !filePath || verifying) return;
     setVerifying(true);
     setVerifyError('');
     if (meta) setSelectedFile(meta);
     try {
-      const res = await api.verifyFirmware(filePath, { strict, allowNoGate: noGate });
+      const res = await api.verifyFirmware(filePath, { strict, requireGate: needGate, lang });
       if (!res?.ok) {
         setVerifyResult(null);
         setVerifyError(res?.error || t('fw.verifyFailed'));
@@ -76,7 +96,7 @@ export default function FirmwareUpdate({ device, navigate }) {
     try {
       const picked = await api.pickFirmware();
       if (!picked?.path) return;
-      await runVerify(picked.path, strictMode, picked, allowNoGate);
+      await runVerify(picked.path, strictMode, picked, requireGate);
     } catch (err) {
       setVerifyError(err.message || String(err));
     }
@@ -93,20 +113,20 @@ export default function FirmwareUpdate({ device, navigate }) {
       setVerifyError(t('fw.dropPathError'));
       return;
     }
-    await runVerify(filePath, strictMode, { path: filePath, name: file.name, size: file.size }, allowNoGate);
+    await runVerify(filePath, strictMode, { path: filePath, name: file.name, size: file.size }, requireGate);
   }
 
   async function handleToggleStrict(event) {
     const next = event.target.checked;
     setStrictMode(next);
     if (selectedFile?.path && !verifying) {
-      await runVerify(selectedFile.path, next, selectedFile, allowNoGate);
+      await runVerify(selectedFile.path, next, selectedFile, requireGate);
     }
   }
 
-  async function handleToggleAllowNoGate(event) {
+  async function handleToggleRequireGate(event) {
     const next = event.target.checked;
-    setAllowNoGate(next);
+    setRequireGate(next);
     if (selectedFile?.path && !verifying) {
       await runVerify(selectedFile.path, strictMode, selectedFile, next);
     }
@@ -127,22 +147,26 @@ export default function FirmwareUpdate({ device, navigate }) {
     }
   }
 
-  const totalSteps = progress?.total || (progress?.phase === 'update-restore' ? 2 : 7);
+  const totalSteps = progress?.total || (progress?.phase === 'update-restore' ? 3 : 6);
   const percent = working ? Math.round(((progress?.done || 0) / totalSteps) * 100) : 0;
 
   const bypassStatusTag = !connected
     ? <Tag>{t('status.disconnected')}</Tag>
     : !supported
       ? <Tag color="error">{t('fw.unsupported')}</Tag>
-      : readyToFlash
-        ? <Tag color="success">{t('fw.stateReady')}</Tag>
-        : <Tag color="warning">{t('fw.stateLocked')}</Tag>;
+      : hasSafetyBlocking
+        ? <Tag color="error">{t('fw.menuBtnGray')}</Tag>
+        : readyToFlash
+          ? <Tag color="success">{t('fw.stateReady')}</Tag>
+          : <Tag color="warning">{t('fw.stateLocked')}</Tag>;
 
   const verifyStatusTag = verifying
     ? <Tag color="processing">{t('fw.verifyingTag')}</Tag>
     : verifyResult
       ? (verifyResult.safe
-        ? <Tag color="success">SAFE TO FLASH</Tag>
+        ? <Tag color={verifyResult.warnings.length > 0 ? 'warning' : 'success'}>
+            {verifyResult.warnings.length > 0 ? 'SAFE TO FLASH (WARN)' : 'SAFE TO FLASH'}
+          </Tag>
         : <Tag color="error">DO NOT FLASH</Tag>)
       : <Tag>{t('fw.offlineReady')}</Tag>;
 
@@ -215,7 +239,7 @@ export default function FirmwareUpdate({ device, navigate }) {
             id="btnReverifyFirmware"
             icon={<ReloadOutlined />}
             disabled={verifying}
-            onClick={() => runVerify(selectedFile.path, strictMode, selectedFile)}
+            onClick={() => runVerify(selectedFile.path, strictMode, selectedFile, requireGate)}
           >
             {t('fw.reverify')}
           </Button>}
@@ -233,12 +257,12 @@ export default function FirmwareUpdate({ device, navigate }) {
             {t('fw.strictMode')}
           </Checkbox>
           <Checkbox
-            id="chkAllowNoGate"
-            checked={allowNoGate}
+            id="chkRequireGate"
+            checked={requireGate}
             disabled={verifying}
-            onChange={handleToggleAllowNoGate}
+            onChange={handleToggleRequireGate}
           >
-            {t('fw.allowNoGate')}
+            {t('fw.requireGate')}
           </Checkbox>
         </Space>
         <Text type="secondary" style={{ fontSize: 12 }}>{t('fw.checkerNote')}</Text>
@@ -259,11 +283,15 @@ export default function FirmwareUpdate({ device, navigate }) {
 
       {verifyResult && !verifying && <div className="fw-result" id="fwVerifyResult">
         <Alert
-          type={verifyResult.safe ? (verifyResult.warnings.length > 0 ? 'warning' : 'success') : 'error'}
+          type={verifyResult.safe
+            ? (verifyResult.warnings.length > 0 ? 'warning' : (verifyDesc.isStockV29 ? 'info' : 'success'))
+            : 'error'}
           showIcon
           title={<Text strong>
             {verifyResult.safe
-              ? t('fw.verdictSafe', { sec: (verifyResult.elapsedMs / 1000).toFixed(2) })
+              ? t(verifyDesc.isStockV29 ? 'fw.verdictStockV29' : 'fw.verdictSafe', {
+                  sec: (verifyResult.elapsedMs / 1000).toFixed(2),
+                })
               : t('fw.verdictUnsafe', {
                   count: verifyDesc.failCount + (verifyResult.strict ? verifyDesc.warnCount : 0),
                   sec: (verifyResult.elapsedMs / 1000).toFixed(2),
@@ -271,7 +299,13 @@ export default function FirmwareUpdate({ device, navigate }) {
           </Text>}
           description={verifyResult.safe
             ? <div>
-                <div>{verifyDesc.hasInCameraGate ? t('fw.verdictSafeDesc') : t('fw.verdictSafeNoGateDesc')}</div>
+                <div>
+                  {verifyDesc.isStockV29
+                    ? t('fw.verdictStockV29Desc')
+                    : verifyDesc.hasInCameraGate
+                      ? t('fw.verdictSafeDesc')
+                      : t('fw.verdictSafeNoGateDesc')}
+                </div>
                 {verifyResult.warnings.length > 0 && <ul className="fw-fail-list" style={{ marginTop: 8 }}>
                   {verifyResult.warnings.map((item, idx) => <li key={`sw-${idx}`}>[WARN] {item}</li>)}
                 </ul>}
@@ -291,7 +325,7 @@ export default function FirmwareUpdate({ device, navigate }) {
             key: 'stock',
             label: t('fw.metaComponents'),
             children: verifyDesc.modifiedComponents.length === 0
-              ? `${verifyDesc.stockCount}/${verifyDesc.totalComponents}（${t('fw.allStock')}）`
+              ? `${verifyDesc.stockCount}/${verifyDesc.totalComponents} (${t('fw.allStock')})`
               : `${verifyDesc.stockCount}/${verifyDesc.totalComponents} · ${t('fw.modifiedList')}: ${verifyDesc.modifiedComponents.map(m => `[${m.idx}]${m.name}`).join(', ')}`,
           },
           {
@@ -306,15 +340,15 @@ export default function FirmwareUpdate({ device, navigate }) {
               ? <Tag color={verifyDesc.inCameraGateId === 'v1-legacy' ? 'warning' : 'success'}>
                   {t('fw.gateInstalled', { addr: verifyDesc.inCameraGateTarget })}{verifyDesc.inCameraGateId ? ` (${verifyDesc.inCameraGateId})` : ''}
                 </Tag>
-              : <Tag color={verifyResult.allowNoGate ? 'warning' : 'error'}>{t('fw.gateAbsent')}</Tag>,
+              : <Tag color={verifyResult.requireGate ? 'error' : 'default'}>{t('fw.gateAbsent')}</Tag>,
           },
           {
             key: 'switches',
             label: t('fw.metaSwitches'),
             children: switches?.ecdsa ? <Space size={[4, 4]} wrap>
-              <Tag color={switches.ecdsa.ok ? 'success' : 'error'}>ECDSA {switches.ecdsa.raw}</Tag>
-              <Tag color={switches.uiBtn.ok ? 'success' : 'error'}>UI {switches.uiBtn.raw}</Tag>
-              <Tag color={switches.updVer.ok ? 'success' : 'error'}>VER {switches.updVer.raw}</Tag>
+              <Tag color={switchTagColor(switches.ecdsa, verifyDesc.isStockV29)}>ECDSA {switches.ecdsa.raw}</Tag>
+              <Tag color={switchTagColor(switches.uiBtn, verifyDesc.isStockV29)}>UI {switches.uiBtn.raw}</Tag>
+              <Tag color={switchTagColor(switches.updVer, verifyDesc.isStockV29)}>VER {switches.updVer.raw}</Tag>
               {switches.subVer && <Tag color={switches.subVer.ok ? 'success' : 'error'}>SUB {switches.subVer.raw}</Tag>}
             </Space> : '—',
           },
@@ -327,7 +361,7 @@ export default function FirmwareUpdate({ device, navigate }) {
         ]} />
 
         <Collapse
-          key={`${verifyResult.file.sha256}-${verifyResult.safe}-${verifyResult.warnings.length}`}
+          key={`${verifyResult.file.sha256}-${verifyResult.safe}-${verifyResult.warnings.length}-${lang}`}
           size="small"
           style={{ marginTop: 14 }}
           defaultActiveKey={verifyResult.safe && verifyResult.warnings.length === 0 ? [] : ['details']}
@@ -381,6 +415,15 @@ export default function FirmwareUpdate({ device, navigate }) {
       />}
 
       {connected && supported && <>
+        {hasSafetyBlocking && <Alert
+          id="fwSafetyGateAlert"
+          type="warning"
+          showIcon
+          style={{ marginBottom: 14 }}
+          title={t('fw.safetyGateTitle')}
+          description={t('fw.safetyGateDesc', { gates: safetyGates.join('；') })}
+        />}
+
         <Alert
           type={readyToFlash ? 'success' : 'info'}
           showIcon
@@ -399,15 +442,18 @@ export default function FirmwareUpdate({ device, navigate }) {
           {
             key: 'menu',
             label: t('fw.menuBtnLabel'),
-            children: bypass.menuUnlocked
+            children: bypass.menuUnlocked && !hasSafetyBlocking
               ? <Tag color="success">{t('fw.menuBtnReady')}</Tag>
-              : <Space size={6} wrap>
-                  <Tag color="warning">{t('fw.menuBtnGray')}</Tag>
-                  {bypass.blockingGates?.length > 0 && <Text type="secondary" style={{ fontSize: 12 }}>
-                    {bypass.blockingGates.join('；')}
-                  </Text>}
-                </Space>,
+              : <Tag color="warning">{t('fw.menuBtnGray')}</Tag>,
           },
+          ...(allBlockingGates.length > 0 ? [{
+            key: 'gates',
+            label: t('fw.blockingGatesLabel'),
+            span: 2,
+            children: <Text type={hasSafetyBlocking ? 'danger' : 'secondary'} style={{ fontSize: 12 }}>
+              {allBlockingGates.join('；')}
+            </Text>,
+          }] : []),
         ]} />
 
         {working && <Progress percent={percent} status="active" style={{ marginTop: 14 }} />}
@@ -428,7 +474,7 @@ export default function FirmwareUpdate({ device, navigate }) {
               type="primary"
               icon={<UnlockOutlined />}
               loading={working}
-              disabled={actionDisabled}
+              disabled={actionDisabled || hasSafetyBlocking}
               onClick={() => runUnlock(true)}
             >
               {t('fw.unlockBtn')}

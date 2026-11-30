@@ -126,12 +126,21 @@ UPD_CODE_ADDR = 0x868C704E          # u16: 0xD021 stock, 0xE023 ECDSA-skip, 0xE0
 UPD_CODE_STOCK = 0xD021
 UPD_CODE_ECDSA_ONLY = 0xE023
 UPD_CODE_ALL = 0xE021
-UPD_SWITCH_ADDR = 0x8631801A        # u16: official skip switch (0=verify, 1=skip)
+UPD_CODE_ANCHORS = (
+    (0x868C704A, 0x8B40),           # ldrh r0, [r0, #0x1A]
+    (0x868C704C, 0x2801),           # cmp r0, #1
+)
+UPD_SWITCH_ADDR = 0x8631801A        # u16: official skip switch (0=verify, 1=skip ECDSA+SHA256)
 UPD_SWITCH_OFF = 0x0000
 UPD_SWITCH_ON = 0x0001
-UPD_MENU_CODE_ADDR = 0x866924F4     # u16: 0x2102 (movs r1,#2 gray) -> 0x2104 (movs r1,#4 enabled)
+UPD_MENU_CODE_ADDR = 0x866924F4     # u16: 0x2102 (movs r1,#2 gray) / 0x2104 (legacy code patch)
 UPD_MENU_CODE_STOCK = 0x2102
 UPD_MENU_CODE_UNLOCKED = 0x2104
+UPD_MENU_ANCHORS = (
+    (0x866924F2, 0x4A4D),           # ldr r2, [pc, ...]
+    (0x866924F6, 0x2000),           # movs r0, #0
+    (0x866924F8, 0xB510),           # push {r4, lr}
+)
 UPD_MENU_ITEM_ADDR = 0x88A749BC     # u16: expected 0x0000 (item 0 = Firmware Update)
 UPD_MENU_STATE_ADDR = 0x88A749BE    # u8 : 2=gray/disabled, 4=white/clickable
 UPD_MENU_GRAY = 2
@@ -139,9 +148,9 @@ UPD_MENU_ENABLED = 4
 UPD_GATE1_BLOCK_ADDR = 0x88AA0DE4   # u8 : USB/service mode update block flag
 UPD_GATE2_USB_2C_ADDR = 0x88CC0DCC  # u8 : USB/peripheral mode 4
 UPD_GATE3_USB_2B_ADDR = 0x88CC0DCB  # u8 : USB/peripheral mode 3
-UPD_GATE4_NET_EE0_ADDR = 0x88CC1C80 # u32: wireless/network
-UPD_GATE5_NET_EDC_ADDR = 0x88CC1C7C # u32: wireless/comm
-UPD_GATE6_PWR_MASK_ADDR = 0x88CA96AC # u16: power/connection mask & 0x0300
+UPD_GATE4_NET_EE0_ADDR = 0x88CC1C80 # u32: wireless/network (safety gate - never bypassed)
+UPD_GATE5_NET_EDC_ADDR = 0x88CC1C7C # u32: wireless/comm (safety gate - never bypassed)
+UPD_GATE6_PWR_MASK_ADDR = 0x88CA96AC # u16: power/connection mask & 0x0300 (safety gate - never bypassed)
 UPD_GATE7_LOCK_ADDR = 0x88CC1DA0    # u8 : global lock flag
 
 
@@ -494,7 +503,20 @@ def write_lut_slot(svc, slot, beef_bytes):
     return {"ok": True, "slot": slot, "addr": "0x%08X" % target_addr, "bytes": len(beef_bytes)}
 
 
-def inspect_update_bypass(svc):
+def _read_cached(svc, cache, addr, n):
+    """Read arbitrary bytes while caching each 1 KiB 0x5C page."""
+    aligned = addr & ~0x3FF
+    skip = addr - aligned
+    out = b""
+    for off in range(0, skip + n, 1024):
+        base = aligned + off
+        if base not in cache:
+            cache[base] = read_bytes(svc, base, 1024)
+        out += cache[base]
+    return out[skip:skip + n]
+
+
+def inspect_update_bypass(svc, body_version=None):
     """Read-only: inspect V2.9 firmware update signature-skip & menu button RAM state."""
     info = {
         "supported": False,
@@ -503,16 +525,40 @@ def inspect_update_bypass(svc):
         "menuUnlocked": False,
         "canRestore": False,
         "blockingGates": [],
+        "safetyBlockingGates": [],
+        "blockingGateDetails": [],
     }
     try:
-        ver = read_body_version(svc)
+        cache = {}
+        ver = body_version if body_version is not None else struct.unpack_from(
+            "<H", _read_cached(svc, cache, VERSION_ADDR, 2), 0
+        )[0]
         if ver not in VERIFIED_BODY_VERSIONS:
             raise UnsupportedFirmware("仅支持初代 DC-S5 (MC801) 固件 2.9")
 
-        code_raw, switch_raw, menu_code_raw, btn_item_id = read_halves(
-            svc,
-            [UPD_CODE_ADDR, UPD_SWITCH_ADDR, UPD_MENU_CODE_ADDR, UPD_MENU_ITEM_ADDR],
-        )
+        def read_u8(addr):
+            return _read_cached(svc, cache, addr, 1)[0]
+
+        def read_u16(addr):
+            return struct.unpack_from("<H", _read_cached(svc, cache, addr, 2), 0)[0]
+
+        def read_u32(addr):
+            return struct.unpack_from("<I", _read_cached(svc, cache, addr, 4), 0)[0]
+
+        # Verify adjacent fixed Thumb instruction anchors before trusting any address
+        for anchor_addr, expected in UPD_CODE_ANCHORS + UPD_MENU_ANCHORS:
+            got = read_u16(anchor_addr)
+            if got != expected:
+                raise UnsupportedFirmware(
+                    "固件指令锚点不匹配 (0x%08X = 0x%04X，期望 0x%04X)，仅支持初代 DC-S5 (MC801) 固件 2.9"
+                    % (anchor_addr, got, expected)
+                )
+
+        code_raw = read_u16(UPD_CODE_ADDR)
+        switch_raw = read_u16(UPD_SWITCH_ADDR)
+        menu_code_raw = read_u16(UPD_MENU_CODE_ADDR)
+        btn_item_id = read_u16(UPD_MENU_ITEM_ADDR)
+
         if code_raw not in (UPD_CODE_STOCK, UPD_CODE_ECDSA_ONLY, UPD_CODE_ALL):
             raise UnsupportedFirmware(
                 "验签地址 0x%08X 当前为 0x%04X，不符合 MC801 固件 2.9 特征"
@@ -534,30 +580,39 @@ def inspect_update_bypass(svc):
                 % (UPD_MENU_ITEM_ADDR, btn_item_id)
             )
 
-        btn_state = read_bytes(svc, UPD_MENU_STATE_ADDR, 1)[0]
-        g1 = read_bytes(svc, UPD_GATE1_BLOCK_ADDR, 1)[0]
-        g2 = read_bytes(svc, UPD_GATE2_USB_2C_ADDR, 1)[0]
-        g3 = read_bytes(svc, UPD_GATE3_USB_2B_ADDR, 1)[0]
-        g4 = struct.unpack_from("<I", read_bytes(svc, UPD_GATE4_NET_EE0_ADDR, 4), 0)[0]
-        g5 = struct.unpack_from("<I", read_bytes(svc, UPD_GATE5_NET_EDC_ADDR, 4), 0)[0]
-        g6 = read_half(svc, UPD_GATE6_PWR_MASK_ADDR) & 0x0300
-        g7 = read_bytes(svc, UPD_GATE7_LOCK_ADDR, 1)[0]
+        btn_state = read_u8(UPD_MENU_STATE_ADDR)
+        g1 = read_u8(UPD_GATE1_BLOCK_ADDR)
+        g2 = read_u8(UPD_GATE2_USB_2C_ADDR)
+        g3 = read_u8(UPD_GATE3_USB_2B_ADDR)
+        g4 = read_u32(UPD_GATE4_NET_EE0_ADDR)
+        g5 = read_u32(UPD_GATE5_NET_EDC_ADDR)
+        g6 = read_u16(UPD_GATE6_PWR_MASK_ADDR) & 0x0300
+        g7 = read_u8(UPD_GATE7_LOCK_ADDR)
 
         blocking = []
+        safety_blocking = []
+        details = []
+
+        def add_gate(gid, kind, addr, val_str, text):
+            blocking.append(text)
+            if kind == "safety":
+                safety_blocking.append(text)
+            details.append({"id": gid, "kind": kind, "addr": "0x%08X" % addr, "value": val_str})
+
         if g1 != 0:
-            blocking.append("USB/服务模式禁止更新标志 (0x88AA0DE4=%d)" % g1)
+            add_gate("gate1", "usb", UPD_GATE1_BLOCK_ADDR, str(g1), "USB/服务模式禁止更新标志 (0x88AA0DE4=%d)" % g1)
         if g2 != 0:
-            blocking.append("USB/外设模式 4 (0x88CC0DCC=%d)" % g2)
+            add_gate("gate2", "usb", UPD_GATE2_USB_2C_ADDR, str(g2), "USB/外设模式 4 (0x88CC0DCC=%d)" % g2)
         if g3 != 0:
-            blocking.append("USB/外设模式 3 (0x88CC0DCB=%d)" % g3)
+            add_gate("gate3", "usb", UPD_GATE3_USB_2B_ADDR, str(g3), "USB/外设模式 3 (0x88CC0DCB=%d)" % g3)
         if g4 != 0:
-            blocking.append("无线/网络标志 (0x88CC1C80=0x%X)" % g4)
+            add_gate("gate4", "safety", UPD_GATE4_NET_EE0_ADDR, "0x%X" % g4, "无线/网络标志 (0x88CC1C80=0x%X)" % g4)
         if g5 != 0:
-            blocking.append("无线/通信标志 (0x88CC1C7C=0x%X)" % g5)
+            add_gate("gate5", "safety", UPD_GATE5_NET_EDC_ADDR, "0x%X" % g5, "无线/通信标志 (0x88CC1C7C=0x%X)" % g5)
         if g6 != 0:
-            blocking.append("供电/连接状态 (0x88CA96AC&0x300=0x%04X)" % g6)
+            add_gate("gate6", "safety", UPD_GATE6_PWR_MASK_ADDR, "0x%04X" % g6, "供电/连接状态 (0x88CA96AC&0x300=0x%04X)" % g6)
         if g7 != 0:
-            blocking.append("全局锁定标志 (0x88CC1DA0=%d)" % g7)
+            add_gate("gate7", "usb", UPD_GATE7_LOCK_ADDR, str(g7), "全局锁定标志 (0x88CC1DA0=%d)" % g7)
 
         code_state = {
             UPD_CODE_STOCK: "stock",
@@ -567,7 +622,11 @@ def inspect_update_bypass(svc):
         switch_on = switch_raw == UPD_SWITCH_ON
         verify_bypassed = switch_on or code_state in ("ecdsa-skip", "all-skip")
         menu_code_unlocked = menu_code_raw == UPD_MENU_CODE_UNLOCKED
-        menu_unlocked = menu_code_unlocked or (btn_state == UPD_MENU_ENABLED and len(blocking) == 0)
+        # Never report menuUnlocked / readyToFlash when safety gates (wireless/power) are active.
+        menu_unlocked = (
+            len(safety_blocking) == 0
+            and (menu_code_unlocked or (btn_state == UPD_MENU_ENABLED and len(blocking) == 0))
+        )
 
         info.update({
             "supported": True,
@@ -579,8 +638,10 @@ def inspect_update_bypass(svc):
             "btnState": int(btn_state),
             "menuUnlocked": menu_unlocked,
             "blockingGates": blocking,
-            "readyToFlash": verify_bypassed and menu_unlocked,
-            "canRestore": switch_on or menu_code_unlocked,
+            "safetyBlockingGates": safety_blocking,
+            "blockingGateDetails": details,
+            "readyToFlash": verify_bypassed and menu_unlocked and len(safety_blocking) == 0,
+            "canRestore": switch_on or menu_code_unlocked or (btn_state == UPD_MENU_ENABLED),
             "codeRaw": "0x%04X" % code_raw,
             "switchRaw": "0x%04X" % switch_raw,
             "menuCodeRaw": "0x%04X" % menu_code_raw,
@@ -591,21 +652,31 @@ def inspect_update_bypass(svc):
 
 
 def apply_update_bypass(svc, enable):
-    """One-click unlock (or restore) firmware update signature-skip + menu button in RAM."""
+    """One-click unlock (or restore) firmware update signature-skip + menu button in RAM.
+
+    Pure data-only writes when unlocking: never patches executable Thumb code at 0x866924F4,
+    so Gate 4/5/6 (wireless/power safety checks) stay enforced and L1 I-Cache cannot go stale.
+    """
     status = inspect_update_bypass(svc)
     if not status.get("supported"):
         raise UnsupportedFirmware(status.get("error") or "当前固件不支持固件更新解锁")
 
     if enable:
-        total = 7
-        # 1. Official RAM signature-skip switch (data-only, no I-cache staleness)
+        safety_gates = status.get("safetyBlockingGates") or []
+        if safety_gates:
+            raise RuntimeError(
+                "检测到无线或供电安全限制未解除，已拒绝解锁（请先关闭相机 Wi-Fi/蓝牙并确认供电状态）：%s"
+                % "；".join(safety_gates)
+            )
+        total = 6
+        # 1. Official RAM signature-skip switch (data-only; skips ECDSA + per-component SHA-256)
         if not status.get("switchOn"):
             write_half(svc, UPD_SWITCH_ADDR, UPD_SWITCH_ON)
             if read_half(svc, UPD_SWITCH_ADDR) != UPD_SWITCH_ON:
                 raise RuntimeError("回读校验不一致 0x%08X：期望 0x0001" % UPD_SWITCH_ADDR)
         print("PROGRESS 1 %d" % total, flush=True)
 
-        # 2-5. Clear RAM blocking flags that gray out "Firmware Update" in Version Display
+        # 2-5. Clear USB/service-mode RAM blocking flags (Gates 4/5/6 remain enforced by stock code)
         for step, addr in enumerate(
             (UPD_GATE1_BLOCK_ADDR, UPD_GATE2_USB_2C_ADDR, UPD_GATE3_USB_2B_ADDR, UPD_GATE7_LOCK_ADDR),
             start=2,
@@ -613,31 +684,28 @@ def apply_update_bypass(svc, enable):
             write_byte(svc, addr, 0)
             print("PROGRESS %d %d" % (step, total), flush=True)
 
-        # 6. Enable item 0 ("Firmware Update") immediately
+        # 6. Enable item 0 ("Firmware Update") immediately (data-only, no I-Cache hazard)
         write_byte(svc, UPD_MENU_STATE_ADDR, UPD_MENU_ENABLED)
         print("PROGRESS 6 %d" % total, flush=True)
-
-        # 7. Patch menu recompute default from gray (2) to enabled (4)
-        if not status.get("menuCodeUnlocked"):
-            write_half(svc, UPD_MENU_CODE_ADDR, UPD_MENU_CODE_UNLOCKED)
-            if read_half(svc, UPD_MENU_CODE_ADDR) != UPD_MENU_CODE_UNLOCKED:
-                raise RuntimeError("回读校验不一致 0x%08X：期望 0x%04X"
-                                   % (UPD_MENU_CODE_ADDR, UPD_MENU_CODE_UNLOCKED))
-        print("PROGRESS 7 %d" % total, flush=True)
     else:
-        total = 2
+        total = 3
         if status.get("switchOn"):
             write_half(svc, UPD_SWITCH_ADDR, UPD_SWITCH_OFF)
             if read_half(svc, UPD_SWITCH_ADDR) != UPD_SWITCH_OFF:
                 raise RuntimeError("回读校验不一致 0x%08X：期望 0x0000" % UPD_SWITCH_ADDR)
         print("PROGRESS 1 %d" % total, flush=True)
 
+        # Also restore legacy 0x866924F4 code patch if it was applied externally
         if status.get("menuCodeUnlocked"):
             write_half(svc, UPD_MENU_CODE_ADDR, UPD_MENU_CODE_STOCK)
             if read_half(svc, UPD_MENU_CODE_ADDR) != UPD_MENU_CODE_STOCK:
                 raise RuntimeError("回读校验不一致 0x%08X：期望 0x%04X"
                                    % (UPD_MENU_CODE_ADDR, UPD_MENU_CODE_STOCK))
         print("PROGRESS 2 %d" % total, flush=True)
+
+        # Restore menu item 0 state back to gray (2) so menuUnlocked/readyToFlash clear completely
+        write_byte(svc, UPD_MENU_STATE_ADDR, UPD_MENU_GRAY)
+        print("PROGRESS 3 %d" % total, flush=True)
 
     after = inspect_update_bypass(svc)
     return {"ok": True, "updateBypass": after}
@@ -703,7 +771,7 @@ def cmd_status():
             "body_version": "0x%04X" % ver,
             "unlock": inspect_unlock(svc),
             "lut": inspect_lut(svc),
-            "updateBypass": inspect_update_bypass(svc),
+            "updateBypass": inspect_update_bypass(svc, body_version=ver),
         }))
     except Exception as exc:
         print(json.dumps({"connected": True, "error": str(exc)}))
@@ -933,18 +1001,29 @@ def read_identify_optional(svc):
         return None
 
 
-def cmd_dump_mem(start, length, out_path, include_identify=False):
+def cmd_dump_mem(start, length, out_path, include_identify=False, require_v29=False):
     """Read-only: dump a 1 KiB aligned physical DRAM range directly to a binary file."""
     validate_dump_range(start, length)
     if not out_path:
         raise ValueError("output path is required")
-    parent = os.path.dirname(os.path.abspath(out_path))
-    if parent:
-        os.makedirs(parent, exist_ok=True)
     svc = protocol().Service(settle=0.002)
     tmp_path = out_path + ".tmp"
     try:
         ver = read_body_version(svc)
+        if require_v29:
+            if ver not in VERIFIED_BODY_VERSIONS:
+                raise UnsupportedFirmware(
+                    "一键校准备份仅支持已验证的初代 DC-S5 (MC801) 固件 2.9 (0x0290)，当前为 0x%04X；请改用通用 RAM Dump"
+                    % ver
+                )
+            problem = table_problem(read_bytes(svc, TBL, SLOT_COUNT * 32))
+            if problem:
+                raise UnsupportedFirmware(
+                    "一键校准备份机型校验未通过（%s）；请改用通用 RAM Dump" % problem
+                )
+        parent = os.path.dirname(os.path.abspath(out_path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         identify = read_identify_optional(svc) if include_identify else None
         total = length // 1024
         digest = hashlib.sha256()
@@ -991,10 +1070,17 @@ def main():
     elif a.cmd == "dump":
         cmd_dump()
     elif a.cmd == "dump-mem":
-        if len(a.args) not in (3, 4):
-            raise ValueError("dump-mem requires <start> <length> <out-file> [include_identify:0|1]")
-        include_id = len(a.args) == 4 and a.args[3] == "1"
-        cmd_dump_mem(int(a.args[0], 0), int(a.args[1], 0), a.args[2], include_identify=include_id)
+        if len(a.args) not in (3, 4, 5):
+            raise ValueError("dump-mem requires <start> <length> <out-file> [include_identify:0|1] [require_v29:0|1]")
+        include_id = len(a.args) >= 4 and a.args[3] == "1"
+        require_v29 = len(a.args) >= 5 and a.args[4] == "1"
+        cmd_dump_mem(
+            int(a.args[0], 0),
+            int(a.args[1], 0),
+            a.args[2],
+            include_identify=include_id,
+            require_v29=require_v29,
+        )
     elif a.cmd == "scan":
         cmd_scan(*(int(x, 0) for x in a.args[:2]))
     elif a.cmd == "apply":

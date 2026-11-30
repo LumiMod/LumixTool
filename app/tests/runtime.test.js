@@ -63,6 +63,7 @@ test('mock defaults to a connected camera and exposes every connection scenario 
     lut: { supported: true, firmware: 'MC801 2.9', enabled: false, mode: 'stock', playbackFix: false, viewAssistMonitor: 1, activeLutId: 1 },
     updateBypass: { supported: true, firmware: 'MC801 2.9', switchOn: false, codeState: 'stock', verifyBypassed: false,
       menuCodeUnlocked: false, btnState: 2, menuUnlocked: false, blockingGates: ['USB/服务模式禁止更新标志 (0x88AA0DE4=1)'],
+      safetyBlockingGates: [], blockingGateDetails: [{ id: 'gate1', kind: 'usb', addr: '0x88AA0DE4', value: '1' }],
       readyToFlash: false, canRestore: false, codeRaw: '0xD021', switchRaw: '0x0000', menuCodeRaw: '0x2102' } });
   assert.equal((await runtime.environment()).python, 'Mock · 无需 Python');
   runtime.configureMock({ scenario: 'disconnected' });

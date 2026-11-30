@@ -5,6 +5,7 @@ import {
 } from 'antd';
 import { DownloadOutlined, FolderOpenOutlined, SafetyCertificateOutlined, ScanOutlined } from '@ant-design/icons';
 import { BLOCK, END, KINDS, START, hexAddress, liveRegions, markRange, memoryStats } from '../../../memory.mjs';
+import { useI18n } from '../../i18n';
 
 const { Text, Paragraph } = Typography;
 const names = { 'free-0x55': '空闲（0x55）', lumixtool: 'LumixTool', data: '其他数据', zero: '全零' };
@@ -14,23 +15,23 @@ const DRAM_END = 0xA0000000;
 const MAX_DUMP_KIB = 64 * 1024;
 
 const DUMP_PRESETS = [
-  { id: 'eep-adj',    label: '工厂校准区 eep_adj（传感器 / 机身校准 · 128 KiB）',  start: 0x862E0000, kib: 128,   file: 'DC-S5-eep_adj-0x862E0000.bin' },
-  { id: 'eep-fix',    label: '工厂固定区 eep_fix（机型 / 固定参数 · 128 KiB）',     start: 0x86300000, kib: 128,   file: 'DC-S5-eep_fix-0x86300000.bin' },
-  { id: 'eeprom-all', label: '全部 EEPROM / 校准区镜像（4 分区合集 · 512 KiB）',    start: 0x862A0000, kib: 512,   file: 'DC-S5-eeprom_all-0x862A0000-512KiB.bin' },
-  { id: 'eep-ow',     label: '用户覆写区 eep_ow_a + eep_ow_b（256 KiB）',          start: 0x862A0000, kib: 256,   file: 'DC-S5-eep_ow-0x862A0000-256KiB.bin' },
-  { id: 'boot',       label: '低端引导区 loader3 / zboot / DTB（2 MiB）',          start: 0x80000000, kib: 2048,  file: 'DC-S5-boot-0x80000000-2MiB.bin' },
-  { id: 'scratch',    label: 'LumixTool 音效暂存区（8 MiB）',                       start: 0x8F000000, kib: 8192,  file: 'DC-S5-scratch-0x8F000000-8MiB.bin' },
-  { id: 'program',    label: '主程序运行时 RAM · 03_program（15.90 MiB）',          start: 0x86280000, kib: 16284, file: 'DC-S5-program-0x86280000.bin' },
-  { id: 'postboot',   label: '扩展程序 RAM · postboot1~5（13.50 MiB）',             start: 0x87267000, kib: 13824, file: 'DC-S5-postboot-0x87267000.bin' },
-  { id: 'rootfs',     label: 'Linux rootfs1 + rootfs2（13 MiB）',                   start: 0x83100000, kib: 13312, file: 'DC-S5-rootfs-0x83100000-13MiB.bin' },
-  { id: 'custom',     label: '自定义物理地址范围…',                                 start: null,       kib: null,  file: '' },
+  { id: 'eep-adj',    start: 0x862E0000, kib: 128,   file: 'DC-S5-eep_adj-0x862E0000.bin' },
+  { id: 'eep-fix',    start: 0x86300000, kib: 128,   file: 'DC-S5-eep_fix-0x86300000.bin' },
+  { id: 'eeprom-all', start: 0x862A0000, kib: 512,   file: 'DC-S5-eeprom_all-0x862A0000-512KiB.bin' },
+  { id: 'eep-ow',     start: 0x862A0000, kib: 256,   file: 'DC-S5-eep_ow-0x862A0000-256KiB.bin' },
+  { id: 'boot',       start: 0x80000000, kib: 2048,  file: 'DC-S5-boot-0x80000000-2MiB.bin' },
+  { id: 'scratch',    start: 0x8F000000, kib: 8192,  file: 'DC-S5-scratch-0x8F000000-8MiB.bin' },
+  { id: 'program',    start: 0x86280000, kib: 16284, file: 'DC-S5-program-0x86280000.bin' },
+  { id: 'postboot',   start: 0x87267000, kib: 13824, file: 'DC-S5-postboot-0x87267000.bin' },
+  { id: 'rootfs',     start: 0x83100000, kib: 13312, file: 'DC-S5-rootfs-0x83100000-13MiB.bin' },
+  { id: 'custom',     start: null,       kib: null,  file: '' },
 ];
 
 const CALIBRATION_INFO = [
-  { key: 'eep_ow_a', name: 'eep_ow_a', addr: '0x862A0000', size: '128 KiB', desc: '用户覆写 EEPROM A（实时机身配置、LUT 槽位）' },
-  { key: 'eep_ow_b', name: 'eep_ow_b', addr: '0x862C0000', size: '128 KiB', desc: '用户覆写 EEPROM B（备份副本）' },
-  { key: 'eep_adj',  name: 'eep_adj',  addr: '0x862E0000', size: '128 KiB', desc: '工厂传感器 / 白平衡 / IBIS 机身校准区（单机唯一）' },
-  { key: 'eep_fix',  name: 'eep_fix',  addr: '0x86300000', size: '128 KiB', desc: '工厂固定参数区（机型标识、功能位、固定校准表）' },
+  { key: 'eep_ow_a', name: 'eep_ow_a', addr: '0x862A0000', size: '128 KiB' },
+  { key: 'eep_ow_b', name: 'eep_ow_b', addr: '0x862C0000', size: '128 KiB' },
+  { key: 'eep_adj',  name: 'eep_adj',  addr: '0x862E0000', size: '128 KiB' },
+  { key: 'eep_fix',  name: 'eep_fix',  addr: '0x86300000', size: '128 KiB' },
 ];
 
 function parseHexAddress(text) {
@@ -40,15 +41,17 @@ function parseHexAddress(text) {
   return Number.isSafeInteger(value) ? value : null;
 }
 
-function estimateSeconds(kib) {
+function estimateEta(kib, t) {
   const sec = Math.max(1, Math.round(kib * 0.004));
-  return sec >= 60 ? `约 ${(sec / 60).toFixed(1)} 分钟` : `约 ${sec} 秒`;
+  return sec >= 60 ? t('mem.etaMin', { n: (sec / 60).toFixed(1) }) : t('mem.etaSec', { n: sec });
 }
 
 export default function Memory({ device }) {
   const { token } = theme.useToken();
+  const { t } = useI18n();
   const [feedback, setFeedback] = useState(null);
   const [exporting, setExporting] = useState(false);
+  const [picking, setPicking] = useState(false);
 
   // Calibration backup & RAM dump states
   const [calFeedback, setCalFeedback] = useState(null);
@@ -61,6 +64,8 @@ export default function Memory({ device }) {
 
   const { api, ready, locked, progress } = device;
   const canRead = !!(ready || (device.device?.connected && !device.device?.error));
+  const bodyVersion = String(device.device?.body_version || '').toLowerCase();
+  const canDumpCalibration = canRead && bodyVersion === '0x0290' && device.device?.verified !== false;
   const map = device.device?.memoryMap;
   const entries = device.device?.soundTable?.entries || [];
   const live = liveRegions(entries);
@@ -76,17 +81,17 @@ export default function Memory({ device }) {
   const parsedRange = useMemo(() => {
     const start = parseHexAddress(startHex);
     const kib = Number(lengthKib);
-    if (start === null) return { ok: false, error: '起始地址格式无效，请输入十六进制地址（如 0x862E0000）。' };
-    if (start % BLOCK !== 0) return { ok: false, error: '起始地址必须按 1 KiB (0x400) 对齐。' };
+    if (start === null) return { ok: false, error: t('mem.errStartFormat') };
+    if (start % BLOCK !== 0) return { ok: false, error: t('mem.errStartAlign') };
     if (!Number.isInteger(kib) || kib < 1 || kib > MAX_DUMP_KIB) {
-      return { ok: false, error: `读取长度必须为 1–${MAX_DUMP_KIB.toLocaleString()} KiB（最大 64 MiB）的整数。` };
+      return { ok: false, error: t('mem.errLength', { max: MAX_DUMP_KIB.toLocaleString() }) };
     }
     const length = kib * BLOCK;
     if (start < DRAM_START || start + length > DRAM_END) {
-      return { ok: false, error: '地址范围必须完整位于物理 DRAM 区间 0x80000000–0xA0000000 内。' };
+      return { ok: false, error: t('mem.errRange') };
     }
     return { ok: true, start, length, end: start + length, kib };
-  }, [startHex, lengthKib]);
+  }, [startHex, lengthKib, t]);
 
   function selectPreset(id) {
     setPresetId(id);
@@ -115,20 +120,37 @@ export default function Memory({ device }) {
   }
 
   async function runDumpCalibration() {
-    if (!api?.dumpCalibration) return;
+    if (!api?.dumpCalibration || !canDumpCalibration || picking) return;
     setCalFeedback(null);
+    let outDir;
+    if (api.pickCalibrationDir) {
+      setPicking(true);
+      try {
+        const picked = await api.pickCalibrationDir();
+        if (!picked || picked.canceled || !picked.dir) {
+          if (picked && picked.ok === false && picked.error) setCalFeedback({ ok: false, text: picked.error });
+          return;
+        }
+        outDir = picked.dir;
+      } catch (error) {
+        setCalFeedback({ ok: false, text: error.message || String(error) });
+        return;
+      } finally {
+        setPicking(false);
+      }
+    }
     try {
       const result = await device.runOperation({
         tool: 'memory-cal',
-        label: '正在备份设备校准区（只读 512 KiB）',
-        execute: () => api.dumpCalibration(),
+        label: t('mem.calBusyLabel'),
+        execute: () => (outDir ? api.dumpCalibration({ outDir }) : api.dumpCalibration()),
       });
       if (result?.canceled) return;
       if (result?.ok) {
         setCalResult(result);
-        setCalFeedback({ ok: true, text: `设备校准区备份完成（512 KiB，耗时 ${(result.elapsedMs / 1000).toFixed(2)}s），已生成 4 个独立分区文件与 SHA-256 清单。` });
+        setCalFeedback({ ok: true, text: t('mem.calDone', { sec: (result.elapsedMs / 1000).toFixed(2) }) });
       } else {
-        setCalFeedback({ ok: false, text: result?.error || '备份失败，请检查相机连接后重试。' });
+        setCalFeedback({ ok: false, text: result?.error || t('mem.calFailed') });
       }
     } catch (error) {
       setCalFeedback({ ok: false, text: error.message || String(error) });
@@ -136,26 +158,53 @@ export default function Memory({ device }) {
   }
 
   async function runDumpMemory() {
-    if (!api?.dumpMemory || !parsedRange.ok) return;
+    if (!api?.dumpMemory || !parsedRange.ok || picking) return;
     setDumpFeedback(null);
     const preset = DUMP_PRESETS.find(item => item.id === presetId);
     const suggestedName = preset?.file || `DC-S5-ram-${hexAddress(parsedRange.start)}-${parsedRange.kib}KiB.bin`;
-    try {
-      const result = await device.runOperation({
-        tool: 'memory-dump',
-        label: `正在导出内存 Dump (${parsedRange.kib.toLocaleString()} KiB)`,
-        execute: () => api.dumpMemory({
+    let outPath;
+    if (api.pickDumpMemoryPath) {
+      setPicking(true);
+      try {
+        const picked = await api.pickDumpMemoryPath({
           start: parsedRange.start,
           length: parsedRange.length,
           suggestedName,
+        });
+        if (!picked || picked.canceled || !picked.path) {
+          if (picked && picked.ok === false && picked.error) setDumpFeedback({ ok: false, text: picked.error });
+          return;
+        }
+        outPath = picked.path;
+      } catch (error) {
+        setDumpFeedback({ ok: false, text: error.message || String(error) });
+        return;
+      } finally {
+        setPicking(false);
+      }
+    }
+    try {
+      const result = await device.runOperation({
+        tool: 'memory-dump',
+        label: t('mem.dumpBusyLabel', { kib: parsedRange.kib.toLocaleString() }),
+        execute: () => api.dumpMemory({
+          start: parsedRange.start,
+          length: parsedRange.length,
+          ...(outPath ? { outPath } : { suggestedName }),
         }),
       });
       if (result?.canceled) return;
       if (result?.ok) {
         setDumpResult(result);
-        setDumpFeedback({ ok: true, text: `RAM Dump 导出完成（${(result.length / 1024).toLocaleString()} KiB，耗时 ${(result.elapsedMs / 1000).toFixed(2)}s）。` });
+        setDumpFeedback({
+          ok: true,
+          text: t('mem.dumpDone', {
+            kib: (result.length / 1024).toLocaleString(),
+            sec: (result.elapsedMs / 1000).toFixed(2),
+          }),
+        });
       } else {
-        setDumpFeedback({ ok: false, text: result?.error || '导出失败，请检查相机连接后重试。' });
+        setDumpFeedback({ ok: false, text: result?.error || t('mem.dumpFailed') });
       }
     } catch (error) {
       setDumpFeedback({ ok: false, text: error.message || String(error) });
@@ -170,33 +219,43 @@ export default function Memory({ device }) {
   ];
 
   const calColumns = [
-    { title: '分区', dataIndex: 'name', render: value => <Text code>{value}</Text> },
-    { title: 'RAM 物理地址', dataIndex: 'addr', render: value => <Text code>{value}</Text> },
-    { title: '大小', dataIndex: 'size' },
-    { title: '用途说明', dataIndex: 'desc' },
+    { title: t('mem.calColPart'), dataIndex: 'name', render: value => <Text code>{value}</Text> },
+    { title: t('mem.calColAddr'), dataIndex: 'addr', render: value => <Text code>{value}</Text> },
+    { title: t('mem.calColSize'), dataIndex: 'size' },
+    { title: t('mem.calColDesc'), dataIndex: 'key', render: key => t(`mem.calDesc.${key}`) },
   ];
 
   const dumpPct = progress?.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
 
   return <Space orientation="vertical" size="large" className="full-width">
-    <Alert showIcon type="info" title="只读诊断，不会写入相机" description="所有扫描、校准区备份与 RAM Dump 均只通过服务模式 0x5C / 0x38 只读读取，不会写入或修改相机内存与 NAND。" />
+    <Alert showIcon type="info" title={t('mem.readOnlyTitle')} description={t('mem.readOnlyDesc')} />
 
     {/* 1. Device Calibration / EEPROM One-Click Backup */}
     <Card
       id="calibrationDumpCard"
-      title={<Space><SafetyCertificateOutlined /><span>设备校准区 / EEPROM 一键备份</span><Tag color="blue">DC-S5 2.9 · 512 KiB</Tag></Space>}
+      title={<Space><SafetyCertificateOutlined /><span>{t('mem.calTitle')}</span><Tag color="blue">{t('mem.calTag')}</Tag></Space>}
       extra={<Button
         id="btnDumpCalibration"
         type="primary"
         icon={<FolderOpenOutlined />}
-        disabled={!canRead || locked || exporting}
+        disabled={!canDumpCalibration || locked || exporting || picking}
         loading={!!dumpingCal}
         onClick={runDumpCalibration}
-      >一键备份全部校准区（512 KiB）</Button>}
+      >{t('mem.calBtn')}</Button>}
     >
       <Paragraph type="secondary" style={{ marginTop: 0 }}>
-        每台相机的工厂校准区（<Text code>eep_adj</Text>）与固定参数区（<Text code>eep_fix</Text>）包含本机独有的传感器/白平衡/IBIS 校准与硬件标识。点击备份将读取 RAM 镜像 <Text code>0x862A0000–0x86320000</Text>（约 1.5–2.5 秒），自动保存合并文件、4 个独立分区 <Text code>.bin</Text>、服务识别信息与 <Text code>manifest.json</Text>（含 SHA-256）。
+        {t('mem.calDescPre')}<Text code>eep_adj</Text>{t('mem.calDescMid1')}<Text code>eep_fix</Text>{t('mem.calDescMid2')}
+        <Text code>0x862A0000–0x86320000</Text>{t('mem.calDescMid3')}<Text code>.bin</Text>{t('mem.calDescMid4')}
+        <Text code>manifest.json</Text>{t('mem.calDescPost')}
       </Paragraph>
+      {canRead && !canDumpCalibration && <Alert
+        id="calUnsupportedAlert"
+        type="warning"
+        showIcon
+        style={{ marginBottom: 14 }}
+        title={t('mem.calUnsupportedTitle')}
+        description={t('mem.calUnsupportedDesc')}
+      />}
       <Table
         rowKey="key"
         columns={calColumns}
@@ -205,14 +264,14 @@ export default function Memory({ device }) {
         pagination={false}
       />
       {dumpingCal && <div role="status" style={{ marginTop: 14 }}>
-        <Text>正在只读备份设备校准区 / EEPROM…</Text>
+        <Text>{t('mem.calProgressTitle')}</Text>
         <Progress percent={dumpPct} status="active" />
         <Text type="secondary">{(progress?.done || 0).toLocaleString()} / {(progress?.total || 512).toLocaleString()} KiB</Text>
       </div>}
       {calFeedback && <Alert style={{ marginTop: 14 }} showIcon type={calFeedback.ok ? 'success' : 'error'} title={calFeedback.text} />}
       {calResult && <Descriptions column={1} size="small" bordered style={{ marginTop: 14 }} items={[
-        { key: 'dir', label: '备份目录', children: <Text code copyable className="break-text">{calResult.dir}</Text> },
-        ...(calResult.identify ? [{ key: 'id', label: '0x38 设备识别', children: <Text code className="break-text">{calResult.identify.ascii} ({calResult.identify.hex})</Text> }] : []),
+        { key: 'dir', label: t('mem.calDir'), children: <Text code copyable className="break-text">{calResult.dir}</Text> },
+        ...(calResult.identify ? [{ key: 'id', label: t('mem.calIdentify'), children: <Text code className="break-text">{calResult.identify.ascii} ({calResult.identify.hex})</Text> }] : []),
         ...calResult.partitions.map(part => ({
           key: part.id,
           label: `${part.file} (${part.start})`,
@@ -224,41 +283,41 @@ export default function Memory({ device }) {
     {/* 2. RAM Memory Dump (Presets + Custom Range) */}
     <Card
       id="memoryDumpCard"
-      title={<Space><DownloadOutlined /><span>相机内存（RAM）Dump</span><Tag>只读 · 0x5C</Tag></Space>}
+      title={<Space><DownloadOutlined /><span>{t('mem.dumpTitle')}</span><Tag>{t('mem.dumpTag')}</Tag></Space>}
       extra={<Button
         id="btnDumpMemory"
         type="primary"
         icon={<DownloadOutlined />}
-        disabled={!canRead || locked || exporting || !parsedRange.ok}
+        disabled={!canRead || locked || exporting || picking || !parsedRange.ok}
         loading={!!dumpingMem}
         onClick={runDumpMemory}
-      >导出 RAM Dump (.bin)</Button>}
+      >{t('mem.dumpBtn')}</Button>}
     >
       <Space orientation="vertical" size="middle" className="full-width">
         <Flex gap={12} wrap align="center">
           <div style={{ flex: '2 1 320px' }}>
-            <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>快捷区域预设</Text>
+            <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>{t('mem.dumpPresetLabel')}</Text>
             <Select
               id="dumpPresetSelect"
               className="full-width"
               value={presetId}
-              disabled={locked || exporting}
+              disabled={locked || exporting || picking}
               onChange={selectPreset}
-              options={DUMP_PRESETS.map(p => ({ value: p.id, label: p.label }))}
+              options={DUMP_PRESETS.map(p => ({ value: p.id, label: t(`mem.preset.${p.id}`) }))}
             />
           </div>
           <div style={{ flex: '1 1 170px' }}>
-            <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>起始物理地址（Hex）</Text>
+            <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>{t('mem.dumpStartLabel')}</Text>
             <Input
               id="dumpStartInput"
               value={startHex}
-              disabled={locked || exporting}
+              disabled={locked || exporting || picking}
               placeholder="0x862E0000"
               onChange={event => { setStartHex(event.target.value); setPresetId('custom'); }}
             />
           </div>
           <div style={{ flex: '1 1 150px' }}>
-            <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>读取长度（KiB）</Text>
+            <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>{t('mem.dumpLengthLabel')}</Text>
             <InputNumber
               id="dumpLengthInput"
               className="full-width"
@@ -266,7 +325,7 @@ export default function Memory({ device }) {
               max={MAX_DUMP_KIB}
               step={128}
               value={lengthKib}
-              disabled={locked || exporting}
+              disabled={locked || exporting || picking}
               onChange={value => { setLengthKib(value ?? 1); setPresetId('custom'); }}
             />
           </div>
@@ -274,15 +333,19 @@ export default function Memory({ device }) {
 
         {parsedRange.ok ? (
           <Text type="secondary">
-            读取区间：<Text code>{hexAddress(parsedRange.start)}</Text> – <Text code>{hexAddress(parsedRange.end)}</Text>
-            {' '}（{parsedRange.kib.toLocaleString()} KiB / {(parsedRange.length / 1048576).toFixed(2)} MiB，实机 {estimateSeconds(parsedRange.kib)}；导出大于 4 MiB 时请轻触相机屏幕防止自动休眠）
+            {t('mem.dumpRangeSummary')}<Text code>{hexAddress(parsedRange.start)}</Text> – <Text code>{hexAddress(parsedRange.end)}</Text>
+            {t('mem.dumpRangeMeta', {
+              kib: parsedRange.kib.toLocaleString(),
+              mib: (parsedRange.length / 1048576).toFixed(2),
+              eta: estimateEta(parsedRange.kib, t),
+            })}
           </Text>
         ) : (
           <Alert type="warning" showIcon title={parsedRange.error} />
         )}
 
         {dumpingMem && <div role="status">
-          <Text>正在只读导出相机 RAM…</Text>
+          <Text>{t('mem.dumpProgressTitle')}</Text>
           <Progress percent={dumpPct} status="active" />
           <Text type="secondary">{(progress?.done || 0).toLocaleString()} / {(progress?.total || parsedRange.kib || 1).toLocaleString()} KiB</Text>
         </div>}
@@ -290,9 +353,9 @@ export default function Memory({ device }) {
         {dumpFeedback && <Alert showIcon type={dumpFeedback.ok ? 'success' : 'error'} title={dumpFeedback.text} />}
 
         {dumpResult && <Descriptions column={2} size="small" bordered items={[
-          { key: 'path', label: '已保存文件', span: 2, children: <Text code copyable className="break-text">{dumpResult.path}</Text> },
-          { key: 'range', label: '地址区间', children: <Text code>{dumpResult.start} – {dumpResult.end}</Text> },
-          { key: 'size', label: '文件大小', children: `${dumpResult.length.toLocaleString()} B (${(dumpResult.length / 1024).toLocaleString()} KiB)` },
+          { key: 'path', label: t('mem.dumpSavedPath'), span: 2, children: <Text code copyable className="break-text">{dumpResult.path}</Text> },
+          { key: 'range', label: t('mem.dumpAddrRange'), children: <Text code>{dumpResult.start} – {dumpResult.end}</Text> },
+          { key: 'size', label: t('mem.dumpFileSize'), children: `${dumpResult.length.toLocaleString()} B (${(dumpResult.length / 1024).toLocaleString()} KiB)` },
           { key: 'sha', label: 'SHA-256', span: 2, children: <Text code copyable className="break-text">{dumpResult.sha256}</Text> },
         ]} />}
       </Space>
@@ -300,8 +363,8 @@ export default function Memory({ device }) {
 
     {/* 3. Existing Scratch RAM Scanner */}
     <Card title="内存扫描（暂存区）" extra={<Space>
-      <Button id="scanMemory" type="primary" icon={<ScanOutlined />} disabled={!ready || locked || exporting} loading={!!scanning} onClick={scan}>扫描内存</Button>
-      <Button id="exportMemory" icon={<DownloadOutlined />} disabled={!map || locked || exporting} loading={exporting} onClick={exportMap}>导出 JSON</Button>
+      <Button id="scanMemory" type="primary" icon={<ScanOutlined />} disabled={!ready || locked || exporting || picking} loading={!!scanning} onClick={scan}>扫描内存</Button>
+      <Button id="exportMemory" icon={<DownloadOutlined />} disabled={!map || locked || exporting || picking} loading={exporting} onClick={exportMap}>导出 JSON</Button>
     </Space>}>
       <Descriptions column={2} size="small" items={[
         { key: 'time', label: '上次扫描', children: map ? new Date(map.scannedAt).toLocaleString('zh-CN') : '尚未扫描' },
