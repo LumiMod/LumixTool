@@ -1,0 +1,29 @@
+name: 功能建议 / Feature Request
+description: 提出新功能、交互改进或翻译建议 / Suggest a new feature, UI improvement, or translation
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 想解决什么问题或增加什么功能 / What would you like to see?
+      placeholder: 简单描述使用场景和期望的效果 / Describe your use case and expected behavior
+    validations:
+      required: true
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 涉及端 / Target Platform
+      options:
+        - Windows & Android 双端 / Both
+        - 仅 Windows 桌面端 / Windows only
+        - 仅 Android 端 / Android only
+        - 文档 / 翻译 / Docs & i18n
+        - 不确定 / Not sure
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充想法或参考示例 / Additional Context（可选 / Optional）
+      placeholder: 如有草图、参考项目或实现思路欢迎附上

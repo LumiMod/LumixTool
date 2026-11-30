@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 贡献指南 / Contributing Guide
+    url: https://github.com/LumiMod/Lumix_Tool/blob/main/CONTRIBUTING.md
+    about: 提交 PR 前的简要说明、本地运行命令与相机安全规范 / Quick guide for PRs, local testing, and camera safety.
+  - name: 驱动安装指南 / Driver Setup Guide
+    url: https://github.com/LumiMod/Lumix_Tool/blob/main/docs/DRIVER_SETUP.md
+    about: Windows 无法识别相机（04DA:2370）或 WinUSB 驱动安装问题排查 / Troubleshooting Windows WinUSB driver & service mode connection.

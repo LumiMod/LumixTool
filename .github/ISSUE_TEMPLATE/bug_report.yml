@@ -1,0 +1,53 @@
+name: 问题反馈 / Bug Report
+description: 反馈应用报错、连接异常或功能不符合预期 / Report a bug or unexpected behavior
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量补充平台、机型和固件版本，帮助我们更快复现和定位问题。  
+        *Thanks for reporting! Please share your platform, camera model, and firmware version if applicable.*
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 使用平台 / Platform
+      options:
+        - Windows (桌面版 / Desktop)
+        - Android (APK)
+        - 模拟模式 / Mock mode (开发调试)
+        - 其他 / Other
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: LumixTool 版本 / App Version
+      placeholder: 例如 / e.g. v0.4.3 或当前 main 分支
+    validations:
+      required: true
+
+  - type: input
+    id: camera_info
+    attributes:
+      label: 相机机型与固件版本 / Camera Model & Firmware（如涉及真机）
+      placeholder: 例如 / e.g. DC-S5 v2.9
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤 / Description & Steps to Reproduce
+      placeholder: |
+        1. 打开了哪个页面 / 操作了什么步骤
+        2. 预期发生什么
+        3. 实际发生了什么（弹窗提示 / 异常表现）
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 错误日志或截图 / Logs or Screenshots（可选 / Optional）
+      placeholder: 可直接粘贴错误信息、导出诊断 JSON 的关键片段或拖拽截图（请勿上传官方固件镜像）

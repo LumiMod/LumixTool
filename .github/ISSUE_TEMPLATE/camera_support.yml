@@ -1,0 +1,50 @@
+name: 新机型或固件适配 / Camera & Firmware Support
+description: 申请适配其他 Panasonic LUMIX 机型或新固件版本 / Request support for another LUMIX model or firmware version
+title: "[Camera] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出新机型或固件适配需求！适配前通常需要核对固件锚点与内存布局，如果你愿意协助测试，欢迎在下面勾选。  
+        *Welcome! Supporting a new model/firmware requires verifying firmware anchors and memory maps.*
+
+  - type: input
+    id: camera_model
+    attributes:
+      label: 相机机型 / Camera Model
+      placeholder: 例如 / e.g. DC-S5M2 / DC-S1 / DC-G9M2
+    validations:
+      required: true
+
+  - type: input
+    id: firmware_version
+    attributes:
+      label: 当前官方固件版本 / Firmware Version
+      placeholder: 例如 / e.g. v2.9 / v3.1
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: features
+    attributes:
+      label: 期望支持的功能 / Requested Features
+      options:
+        - label: 实时 LUT 直出 / Realtime LUT JPEG
+        - label: 机身音效替换 / Custom Camera Sounds
+        - label: 片门全开 / 不限时录制 / Open Gate & Unlimited Recording
+        - label: 内存诊断 / Memory Diagnostics
+        - label: 其他（请在下方补充）/ Other
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: 补充说明 / Additional Context（可选 / Optional）
+      placeholder: 你了解的机型信息、官方固件下载链接（请勿直接上传固件文件）或其他参考资料
+
+  - type: checkboxes
+    id: testing
+    attributes:
+      label: 协助测试意愿 / Testing Availability
+      options:
+        - label: 我手头有这台真机，可以协助运行只读检测或测试版本 / I have this camera and can help test read-only probes or beta builds

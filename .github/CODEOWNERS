@@ -1,0 +1,22 @@
+# CODEOWNERS — PR 自动指派审核者 / Automatic PR reviewers
+# 可按需在对应路径后补充更多维护者（如 @username 或 @LumiMod/team-name）。
+# Add additional maintainers (@username or @LumiMod/team-name) as the team grows.
+
+# 默认维护者 / Default maintainer
+* @USER-HFC
+
+# 相机固件安全、内存读写与底层通信（重点审核区域）
+# Camera firmware safety, memory I/O, and low-level payloads (high-care areas)
+/app/firmware-safety.js @USER-HFC
+/app/memory.mjs @USER-HFC
+/app/python/ @USER-HFC
+/payloads/ @USER-HFC
+
+# Android 原生 USB Host 协议与打包配置
+# Android native USB Host protocol and build config
+/android/ @USER-HFC
+
+# 仓库治理、CI 与发布配置
+# Repository governance, CI workflows, and templates
+/.github/ @USER-HFC
+/CONTRIBUTING.md @USER-HFC
