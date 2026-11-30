@@ -292,6 +292,36 @@ test('Stage 3 verifies stock V2.9 recognition, switch rules, 0x0681E9DE==0xE009 
   assert.deepEqual(nonRegionStockFails, []);
   assert.ok(stockStage.warns.some(m => m.includes('未解锁固件警告') && m.includes('100% 纯官方原厂 V2.9')));
 
+  // Pure stock V2.9 under requireUnlockSwitches=true MUST fail instead of warning
+  const stockReqUnlock = runProgramStage(stockProg, { allComponentsStock: true, requireUnlockSwitches: true });
+  assert.equal(stockReqUnlock.summary.isStockV29, true);
+  assert.equal(stockReqUnlock.summary.switches.ecdsa.ok, false);
+  assert.ok(stockReqUnlock.fails.some(m => m.includes('未解锁固件警告')));
+
+  // Version-bumped stock repack (e.g. header BCD 0x0300) must NOT be labeled isStockV29
+  const bumpedChecks = [];
+  const bumpedSummary = {
+    versionBcd: '0x0300',
+    isStockV29: false,
+    hasInCameraGate: false,
+    inCameraGateTarget: null,
+    inCameraGateId: null,
+    switches: {},
+    protectedRegionsOk: 0,
+    protectedRegionsTotal: V29_PROTECTED_PROGRAM_REGIONS.length,
+    protectedBytes: 0,
+  };
+  inspectProgramStage(stockProg, {
+    requireGate: false,
+    requireUnlockSwitches: false,
+    allComponentsStock: true,
+    lang: 'zh',
+    record: (_s, status, message) => bumpedChecks.push({ status, message }),
+    summary: bumpedSummary,
+  });
+  assert.equal(bumpedSummary.isStockV29, false);
+  assert.equal(bumpedChecks.filter(c => c.status === 'warn').length, 3);
+
   // 3. Custom firmware without external gate: default requireGate=false produces 0 gate fails; requireGate=true fails
   const customProg = makeSyntheticProgram();
   const customDefault = runProgramStage(customProg, { requireGate: false });
@@ -496,16 +526,16 @@ test('FirmwareUpdate UI renders warning, steps, offline verifier, safety gates, 
     assert.ok(readyHtml.includes('id="btnRestoreFirmwareUpdate"'));
     assert.ok(!readyHtml.includes('id="btnUnlockFirmwareUpdate"'));
 
-    // Regression for P1-2: even if menuUnlocked/menuCodeUnlocked were true, safety gates MUST be rendered and block unlock
+    // Regression for P1-2: even if menuUnlocked/menuCodeUnlocked were true, wireless safety gates MUST be rendered and block unlock
     const safetyGateHtml = render(base(makeBypass({
       switchOn: true, verifyBypassed: true, menuCodeUnlocked: true, menuUnlocked: true,
       readyToFlash: true, canRestore: true,
-      blockingGates: ['供电/连接状态 (0x88CA96AC&0x300=0x0100)'],
-      safetyBlockingGates: ['供电/连接状态 (0x88CA96AC&0x300=0x0100)'],
-      blockingGateDetails: [{ id: 'gate6', kind: 'safety', addr: '0x88CA96AC', value: '0x0100' }],
+      blockingGates: ['无线/网络标志 (0x88CC1C80=0x1)'],
+      safetyBlockingGates: ['无线/网络标志 (0x88CC1C80=0x1)'],
+      blockingGateDetails: [{ id: 'gate4', kind: 'safety', addr: '0x88CC1C80', value: '0x1' }],
     })));
     assert.ok(safetyGateHtml.includes('id="fwSafetyGateAlert"'));
-    assert.ok(safetyGateHtml.includes('0x88CA96AC'));
+    assert.ok(safetyGateHtml.includes('0x88CC1C80'));
     assert.match(safetyGateHtml, /<button[^>]*id="btnUnlockFirmwareUpdate"[^>]*disabled/);
 
     const disconnectedHtml = render({ ...base({}), device: { connected: false } });

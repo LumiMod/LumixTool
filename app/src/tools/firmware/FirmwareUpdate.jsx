@@ -64,6 +64,7 @@ export default function FirmwareUpdate({ device, navigate }) {
   const safetyGates = formatGates(bypass, t, 'safety');
   const allBlockingGates = formatGates(bypass, t, 'all');
   const hasSafetyBlocking = safetyGates.length > 0;
+  const gateJoiner = lang === 'en' ? '; ' : '；';
   const readyToFlash = !!bypass?.readyToFlash && !hasSafetyBlocking;
   const canRestore = !!bypass?.canRestore;
   const working = busy?.tool === 'firmware-update';
@@ -421,7 +422,7 @@ export default function FirmwareUpdate({ device, navigate }) {
           showIcon
           style={{ marginBottom: 14 }}
           title={t('fw.safetyGateTitle')}
-          description={t('fw.safetyGateDesc', { gates: safetyGates.join('；') })}
+          description={t('fw.safetyGateDesc', { gates: safetyGates.join(gateJoiner) })}
         />}
 
         <Alert
@@ -451,7 +452,7 @@ export default function FirmwareUpdate({ device, navigate }) {
             label: t('fw.blockingGatesLabel'),
             span: 2,
             children: <Text type={hasSafetyBlocking ? 'danger' : 'secondary'} style={{ fontSize: 12 }}>
-              {allBlockingGates.join('；')}
+              {allBlockingGates.join(gateJoiner)}
             </Text>,
           }] : []),
         ]} />

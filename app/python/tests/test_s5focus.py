@@ -389,7 +389,7 @@ class UpdateBypassTests(unittest.TestCase):
         self.svc.put(focus.UPD_GATE3_USB_2B_ADDR - 1, bytes([0xAB, gate3]))
         self.svc.put(focus.UPD_GATE4_NET_EE0_ADDR, struct.pack('<I', gate4))
         self.svc.put(focus.UPD_GATE5_NET_EDC_ADDR, struct.pack('<I', gate5))
-        self.svc.put(focus.UPD_GATE6_PWR_MASK_ADDR, struct.pack('<H', gate6))
+        self.svc.put(0x88CA96AC, struct.pack('<H', gate6))
         self.svc.put(focus.UPD_GATE7_LOCK_ADDR, bytes([0, 0]))
 
     def test_inspect_one_click_unlock_is_data_only_and_restores_completely(self):
@@ -403,8 +403,8 @@ class UpdateBypassTests(unittest.TestCase):
         self.assertFalse(before['canRestore'])
         self.assertEqual(len(before['blockingGates']), 2)
         self.assertEqual(before['safetyBlockingGates'], [])
-        # Page-cached reads: <= 8 unique 1 KiB pages when body_version is passed
-        self.assertLessEqual(len(self.svc.reads), 8)
+        # Page-cached reads: <= 7 unique 1 KiB pages when body_version is passed (Gate 6 ignored)
+        self.assertLessEqual(len(self.svc.reads), 7)
 
         with contextlib.redirect_stdout(io.StringIO()) as output:
             res = focus.apply_update_bypass(self.svc, True)
@@ -457,11 +457,10 @@ class UpdateBypassTests(unittest.TestCase):
         self.assertEqual(self.svc.get(focus.UPD_MENU_CODE_ADDR, 2), struct.pack('<H', focus.UPD_MENU_CODE_STOCK))
         self.assertEqual(self.svc.get(focus.UPD_MENU_STATE_ADDR, 1), bytes([focus.UPD_MENU_GRAY]))
 
-    def test_safety_gates_block_unlock_and_prevent_ready_status_even_if_code_patched(self):
+    def test_safety_gates_block_unlock_and_gate6_is_ignored(self):
         for kwargs in (
             {'gate4': 1},
             {'gate5': 2},
-            {'gate6': 0x0100},
         ):
             with self.subTest(**kwargs):
                 self.svc.writes.clear()
@@ -481,6 +480,18 @@ class UpdateBypassTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     focus.apply_update_bypass(self.svc, True)
                 self.assertEqual(self.svc.writes, [])
+
+        # Gate 6 (0x88CA96AC & 0x0300) is ignored so USB-C power/connection state never blocks unlock
+        self.svc.writes.clear()
+        self.seed_update_bypass(gate6=0x0300)
+        info = focus.inspect_update_bypass(self.svc)
+        self.assertEqual(info['safetyBlockingGates'], [])
+        self.assertFalse(any('88CA96AC' in g for g in info['blockingGates']))
+        with contextlib.redirect_stdout(io.StringIO()):
+            res = focus.apply_update_bypass(self.svc, True)
+        self.assertTrue(res['ok'])
+        self.assertTrue(res['updateBypass']['readyToFlash'])
+        self.assertEqual(res['updateBypass']['blockingGates'], [])
 
     def test_anchor_mismatch_refuses_without_writing(self):
         self.seed_update_bypass(code=0x1234)

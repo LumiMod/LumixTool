@@ -65,7 +65,7 @@ export default function Memory({ device }) {
   const { api, ready, locked, progress } = device;
   const canRead = !!(ready || (device.device?.connected && !device.device?.error));
   const bodyVersion = String(device.device?.body_version || '').toLowerCase();
-  const canDumpCalibration = canRead && bodyVersion === '0x0290' && device.device?.verified !== false;
+  const canDumpCalibration = canRead && bodyVersion === '0x0290' && device.device?.verified === true;
   const map = device.device?.memoryMap;
   const entries = device.device?.soundTable?.entries || [];
   const live = liveRegions(entries);

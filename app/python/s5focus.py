@@ -150,7 +150,6 @@ UPD_GATE2_USB_2C_ADDR = 0x88CC0DCC  # u8 : USB/peripheral mode 4
 UPD_GATE3_USB_2B_ADDR = 0x88CC0DCB  # u8 : USB/peripheral mode 3
 UPD_GATE4_NET_EE0_ADDR = 0x88CC1C80 # u32: wireless/network (safety gate - never bypassed)
 UPD_GATE5_NET_EDC_ADDR = 0x88CC1C7C # u32: wireless/comm (safety gate - never bypassed)
-UPD_GATE6_PWR_MASK_ADDR = 0x88CA96AC # u16: power/connection mask & 0x0300 (safety gate - never bypassed)
 UPD_GATE7_LOCK_ADDR = 0x88CC1DA0    # u8 : global lock flag
 
 
@@ -586,7 +585,6 @@ def inspect_update_bypass(svc, body_version=None):
         g3 = read_u8(UPD_GATE3_USB_2B_ADDR)
         g4 = read_u32(UPD_GATE4_NET_EE0_ADDR)
         g5 = read_u32(UPD_GATE5_NET_EDC_ADDR)
-        g6 = read_u16(UPD_GATE6_PWR_MASK_ADDR) & 0x0300
         g7 = read_u8(UPD_GATE7_LOCK_ADDR)
 
         blocking = []
@@ -609,8 +607,6 @@ def inspect_update_bypass(svc, body_version=None):
             add_gate("gate4", "safety", UPD_GATE4_NET_EE0_ADDR, "0x%X" % g4, "无线/网络标志 (0x88CC1C80=0x%X)" % g4)
         if g5 != 0:
             add_gate("gate5", "safety", UPD_GATE5_NET_EDC_ADDR, "0x%X" % g5, "无线/通信标志 (0x88CC1C7C=0x%X)" % g5)
-        if g6 != 0:
-            add_gate("gate6", "safety", UPD_GATE6_PWR_MASK_ADDR, "0x%04X" % g6, "供电/连接状态 (0x88CA96AC&0x300=0x%04X)" % g6)
         if g7 != 0:
             add_gate("gate7", "usb", UPD_GATE7_LOCK_ADDR, str(g7), "全局锁定标志 (0x88CC1DA0=%d)" % g7)
 
@@ -665,7 +661,7 @@ def apply_update_bypass(svc, enable):
         safety_gates = status.get("safetyBlockingGates") or []
         if safety_gates:
             raise RuntimeError(
-                "检测到无线或供电安全限制未解除，已拒绝解锁（请先关闭相机 Wi-Fi/蓝牙并确认供电状态）：%s"
+                "检测到无线/网络限制未解除，已拒绝解锁（请先关闭相机 Wi-Fi/蓝牙后重试）：%s"
                 % "；".join(safety_gates)
             )
         total = 6

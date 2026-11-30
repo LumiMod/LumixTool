@@ -691,6 +691,7 @@ function inspectProgramStage(progPlain, {
   const subVerState = vSubVer === SWITCH_UNLOCKED.subVer ? 'unlocked' : vSubVer === SWITCH_STOCK.subVer ? 'stock' : 'invalid';
 
   const isPureStockProgram = allComponentsStock
+    && (!summary.versionBcd || summary.versionBcd === '0x0290')
     && gateHex === '41986423'
     && caveIsAllFF
     && ecdsaState === 'stock'
@@ -706,7 +707,7 @@ function inspectProgramStage(progPlain, {
       expected: '0xE023',
       stock: '0xD021',
       state: ecdsaState,
-      ok: ecdsaState === 'unlocked' || (ecdsaState === 'stock' && (!requireUnlockSwitches || isPureStockProgram)),
+      ok: ecdsaState === 'unlocked' || (ecdsaState === 'stock' && !requireUnlockSwitches),
     },
     uiBtn: {
       addr: '0x0681E9A2',
@@ -714,7 +715,7 @@ function inspectProgramStage(progPlain, {
       expected: '0xBF00',
       stock: '0xD100',
       state: uiBtnState,
-      ok: uiBtnState === 'unlocked' || (uiBtnState === 'stock' && (!requireUnlockSwitches || isPureStockProgram)),
+      ok: uiBtnState === 'unlocked' || (uiBtnState === 'stock' && !requireUnlockSwitches),
     },
     updVer: {
       addr: '0x06867D12',
@@ -722,7 +723,7 @@ function inspectProgramStage(progPlain, {
       expected: '0xBF00',
       stock: '0xDA0B',
       state: updVerState,
-      ok: updVerState === 'unlocked' || (updVerState === 'stock' && (!requireUnlockSwitches || isPureStockProgram)),
+      ok: updVerState === 'unlocked' || (updVerState === 'stock' && !requireUnlockSwitches),
     },
     subVer: {
       addr: '0x0681E9DE',
@@ -734,7 +735,7 @@ function inspectProgramStage(progPlain, {
   };
 
   if (isPureStockProgram) {
-    record(2, 'warn', t('stockV29Warn'));
+    record(2, requireUnlockSwitches ? 'fail' : 'warn', t('stockV29Warn'));
     record(2, 'pass', t('swSubOk', { raw: hex16(vSubVer) }));
     return;
   }
@@ -1105,7 +1106,8 @@ async function verifyFirmwareBuffer(
   // Stage 3: 03_program.bin 47 Protected Regions, Gate & Switch Policy
   // -------------------------------------------------------------------------
   if (progPlain) {
-    const allComponentsStock = metaOk === COMPONENT_COUNT
+    const allComponentsStock = failures.length === 0
+      && metaOk === COMPONENT_COUNT
       && shaTableOk === COMPONENT_COUNT
       && magicOk === V29_PARTITION_MAGIC_CHECKS.size
       && stockCount === COMPONENT_COUNT
