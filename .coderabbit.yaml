@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+# 使用简体中文输出 PR 摘要与审查建议（若贡献者使用英文评论，也可自然以英文交流）
+language: "zh-CN"
+
+reviews:
+  # 偏宽松友好：聚焦真正影响正确性与相机安全的问题，减少琐碎风格挑刺
+  profile: "chill"
+  # 仅发表建议性评论，不通过 Request Changes 阻断 PR 合入
+  request_changes_workflow: false
+  high_level_summary: true
+  collapse_walkthrough: false
+
+  auto_review:
+    enabled: true
+    # Draft PR 阶段不打扰，转为 Ready for review 后自动审查
+    drafts: false
+
+  # 跳过锁文件、LUT 资源、图片和个人笔记，减少噪音并节省配额
+  path_filters:
+    - "!**/package-lock.json"
+    - "!luts/**"
+    - "!docs/images/**"
+    - "!notes/**"
+
+  # 按模块给出针对性审查重点
+  path_instructions:
+    - path: "app/python/**"
+      instructions: |
+        这是直接操作相机 RAM 与服务模式协议的核心后端。请重点检查：
+        1. 所有写入相机内存的路径是否先经过固件版本/特征锚点校验与地址范围/对齐检查；
+        2. 是否保留原厂备份与可还原路径，防止覆盖其他音效槽位或相邻内存；
+        3. 错误输出是否保持结构化且不向相机写入半截数据；
+        4. 是否补充或更新了 `app/python/tests/` 中的单元测试。
+        不要对琐碎命名或代码风格吹毛求疵。
+
+    - path: "app/{firmware-safety.js,memory.mjs,runtime.js,main.js,preload.js}"
+      instructions: |
+        这是 Electron 主进程、固件安全门禁与设备锁核心模块。请重点检查：
+        1. IPC 通道白名单、设备互斥锁（避免并发读写相机）以及错误回传是否完整；
+        2. `LUMIXTOOL_MOCK=1` 模拟模式与真实设备模式是否隔离良好，不会在模拟模式下误触发真机/驱动操作；
+        3. 固件安全校验和未验证机型拦截逻辑是否严密。
+
+    - path: "payloads/**"
+      instructions: |
+        这是相机端实验性载荷代码。请重点关注内存布局、寄存器/栈安全、边界条件以及与目标固件版本的兼容性，
+        并温和提醒作者在 PR 描述中注明是否已在真机实测（机型与固件版本）。
+
+    - path: "android/**"
+      instructions: |
+        请重点检查：
+        1. Android USB Host 协议实现是否与桌面端/Python 后端的校验与安全边界保持一致；
+        2. WebView 桥接接口变更是否与 `app/src/mobileApi.js` 同步；
+        3. 是否意外提交了签名密钥或凭据（如 `keystore.properties`、`*.jks`），并确认无签名配置时单元测试与 debug 构建仍能通过。
+
+    - path: "app/src/**"
+      instructions: |
+        这是桌面端与 Android 共享的 React 前端代码。请重点检查：
+        1. 改动是否兼顾桌面端与 Android 端（`MobileApp.jsx`、`mobileApi.js`）；
+        2. 涉及新增或修改界面文案时，可温和提醒是否同步更新 `app/src/i18n.jsx` 的中/英/日三语（如未全部翻译，标注待补译即可，不必苛求）。
+
+    - path: "tools/**"
+      instructions: |
+        此目录为实验性固件研究脚本，不属于正式发布应用。仅提示明显的逻辑错误、路径越界或敏感文件误提交问题，不要提出代码风格类意见。
+
+chat:
+  auto_reply: true
