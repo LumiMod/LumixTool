@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConfigProvider, theme } from 'antd';
 import {
   ArrowLeftOutlined, BgColorsOutlined, CheckCircleFilled, CloudSyncOutlined, CloudUploadOutlined,
-  DownloadOutlined, EditOutlined, ExpandOutlined, FolderOpenOutlined,
+  DownOutlined, DownloadOutlined, EditOutlined, ExpandOutlined, FolderOpenOutlined,
   GithubOutlined, GlobalOutlined, PauseOutlined, PlayCircleOutlined,
   ReloadOutlined, RightOutlined, ScanOutlined, SettingOutlined,
   SoundOutlined, StarOutlined, UndoOutlined, UsbOutlined, WarningOutlined,
@@ -18,18 +18,26 @@ import { BLOCK, liveRegions, memoryStats, planAllocation } from '../memory.mjs';
 import { applySoundBatch, GITHUB_REPO_URL, invokeNative, openExternal, restoreSoundBatch } from './mobileApi';
 import MobileButtonGuide from './MobileButtonGuide';
 import LanguagePicker from './components/LanguagePicker';
+import CameraModelSheet from './components/CameraModelSheet';
 import { I18nProvider, LANGUAGES, useI18n } from './i18n';
+import { CameraModelProvider, useCameraModel } from './cameraModels';
 import './mobile.css';
 
-export default function MobileApp({ initialLang = null } = {}) {
+export default function MobileApp({ initialLang = null, initialModel = null } = {}) {
   return <I18nProvider initialLang={initialLang}>
-    <MobileAppShell />
-    <LanguagePicker />
+    <CameraModelProvider initialModelId={initialModel}>
+      <MobileAppShell />
+      <LanguagePicker />
+    </CameraModelProvider>
   </I18nProvider>;
 }
 
 function MobileAppShell() {
   const { lang, setLang, t } = useI18n();
+  const { model: cameraModel } = useCameraModel();
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const modelPickerOpenRef = useRef(false);
+  modelPickerOpenRef.current = modelPickerOpen;
   const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.5.0-beta.1';
   const writeLabel = t('status.busy');
   const keepAwakeHint = t('mobile.audio.keepAwake');
@@ -70,6 +78,10 @@ function MobileAppShell() {
 
   useEffect(() => {
     window.__lumixBack = () => {
+      if (modelPickerOpenRef.current) {
+        setModelPickerOpen(false);
+        return true;
+      }
       if (pageRef.current) {
         goBack();
         return true;
@@ -340,7 +352,7 @@ function MobileAppShell() {
     : checking
       ? t('status.checking')
       : device?.connected
-        ? (device.mock ? t('status.connectedMock') : t('status.connectedS5'))
+        ? (device.mock ? t('status.connectedMock') : t('status.connectedModel', { model: cameraModel.shortName }))
         : device?.mode === 'ptp'
           ? t('status.needService')
           : t('status.disconnected');
@@ -387,42 +399,59 @@ function MobileAppShell() {
 
         {/* 首页 */}
         {!page && <nav aria-label={t('nav.tools')} className="home-grid">
-          <button id="tool-camera" className="hero-card" onClick={() => openTool('camera')}>
+          <div className="hero-card">
+            <button
+              id="tool-camera"
+              type="button"
+              className="hero-card__hit"
+              aria-label={cameraConnected ? t('mobile.home.cameraConnected') : t('mobile.home.cameraConnect')}
+              onClick={() => openTool('camera')}
+            />
             <div className="hero-card__copy">
-              <span className={'hero-tag' + (cameraConnected ? ' is-live' : '')}>
-                {cameraConnected ? t('mobile.home.cameraReady') : 'LUMIX DC-S5'}
-              </span>
+              <button
+                id="btnCameraModelSwitcher"
+                type="button"
+                className={'hero-tag hero-tag--btn' + (cameraConnected ? ' is-live' : '')}
+                aria-label={t('model.switchAria')}
+                aria-haspopup="dialog"
+                aria-expanded={modelPickerOpen}
+                disabled={isBusy}
+                onClick={() => setModelPickerOpen(true)}
+              >
+                <span>{cameraConnected ? t('mobile.home.cameraReadyModel', { model: cameraModel.displayName }) : cameraModel.displayName}</span>
+                <DownOutlined className="hero-tag__caret" aria-hidden="true" />
+              </button>
               <strong>{cameraConnected ? t('mobile.home.cameraConnected') : t('mobile.home.cameraConnect')}</strong>
               <small>{cameraHint}</small>
             </div>
-            <div className="hero-card__visual" aria-hidden="true" />
-          </button>
+            <div className="hero-card__visual" aria-hidden="true" style={{ backgroundImage: `url(${cameraModel.frontImage})` }} />
+          </div>
 
           <div className="menu-card">
-            <MenuEntry
+            {cameraModel.mobileTools.includes('lut') && <MenuEntry
               id="lut"
               icon={<BgColorsOutlined />}
               title={t('mobile.home.lutTitle')}
               subtitle={t('mobile.home.lutSub')}
               badge={device?.lut?.enabled ? t('mobile.home.lutBadge') : null}
               openTool={openTool}
-            />
-            <MenuEntry
+            />}
+            {cameraModel.mobileTools.includes('formats') && <MenuEntry
               id="formats"
               icon={<ExpandOutlined />}
               title={t('mobile.home.formatsTitle')}
               subtitle={t('mobile.home.formatsSub')}
               badge={device?.unlock?.unlocked ? t('mobile.home.formatsBadge') : null}
               openTool={openTool}
-            />
-            <MenuEntry
+            />}
+            {cameraModel.mobileTools.includes('audio') && <MenuEntry
               id="audio"
               icon={<SoundOutlined />}
               title={t('mobile.home.audioTitle')}
               subtitle={t('mobile.home.audioSub')}
               badge={live.length ? t('mobile.home.audioBadge', { count: live.length }) : null}
               openTool={openTool}
-            />
+            />}
           </div>
 
           <div className="menu-card">
@@ -456,7 +485,7 @@ function MobileAppShell() {
 
           {device?.connected && <div className="white-card">
             <div className="kv-list">
-              <div><span>{t('mobile.camera.device')}</span><strong>LUMIX DC-S5 {device.mock ? '(Mock)' : ''}</strong></div>
+              <div><span>{t('mobile.camera.device')}</span><strong>{cameraModel.displayName} {device.mock ? '(Mock)' : ''}</strong></div>
               <div><span>{t('mobile.camera.fw')}</span><strong>{device.verified ? t('mobile.camera.fwOk') : t('mobile.camera.fwBad', { ver: device.body_version })}</strong></div>
               <div><span>{t('mobile.camera.unlock6k')}</span><strong>{device.unlock?.unlocked ? t('mobile.camera.unlocked') : t('mobile.camera.locked')}</strong></div>
               <div><span>{t('mobile.camera.customSound')}</span><strong>{live.length ? t('mobile.camera.customCount', { count: live.length }) : t('mobile.camera.stockSound')}</strong></div>
@@ -858,6 +887,7 @@ function MobileAppShell() {
           </div>}
         </section>}
       </div>
+      <CameraModelSheet open={modelPickerOpen} onClose={() => setModelPickerOpen(false)} />
     </main>
   </ConfigProvider>;
 }

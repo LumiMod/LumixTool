@@ -4,10 +4,12 @@ import { ArrowLeftOutlined, CheckOutlined, UsbOutlined } from '@ant-design/icons
 import DriverSetup, { DriverResult, DriverStatus } from './DriverSetup';
 import { needsDriverSetup } from './driverState.mjs';
 import CameraButtonGuide from './CameraButtonGuide';
+import { useCameraModel } from '../cameraModels';
 
 const steps = ['准备相机', '连接 USB', '连接完成'];
 
 export default function ConnectionGuide({ device, navigate, active }) {
+  const { model: cameraModel } = useCameraModel();
   const { driver, ready, checking, locked, device: camera } = device;
   const [manualPage, setManualPage] = useState(null);
   const [tested, setTested] = useState(false);
@@ -95,7 +97,7 @@ export default function ConnectionGuide({ device, navigate, active }) {
     </section>}
     {page === 2 && <section className="connection-sheet">
       <span className="connection-check" aria-hidden="true"><CheckOutlined /></span>
-      <h3>{camera.model || 'DC-S5'} 已连接</h3>
+      <h3>{camera.model || cameraModel.shortName} 已连接</h3>
       <p className="guide-instruction">电脑已能读取相机信息。{camera.body_version ? '机身版本 ' + camera.body_version + '。' : ''}写入较长音频前请确认已关闭机身「自动休眠」（仅屏幕黑屏不会断联，进入睡眠会断开 USB）。</p>
       <div className="connection-actions"><Button id="verifyDevice" type="primary"
         disabled={device.actionLocked} onClick={() => navigate('focus-sound')}>打开音效工具</Button></div>

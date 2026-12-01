@@ -64,7 +64,56 @@ body { background: #fff; }
   background: var(--panel); border-bottom: 1px solid var(--stroke); display: flex;
   justify-content: space-between; gap: 14px; align-items: center; flex: none; height: 68px; line-height: 1.5; padding: 0 clamp(20px, 2.5vw, 36px);
 }
-.device-identity { display: flex; align-items: center; gap: 12px; }
+.device-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.device-identity--btn {
+  padding: 6px 12px 6px 8px; margin-left: -8px;
+  border: 1px solid transparent; border-radius: 10px;
+  background: transparent; text-align: left; font: inherit; cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.device-identity--btn:hover:not(:disabled),
+.device-identity--btn.is-open {
+  background: var(--rail); border-color: var(--stroke);
+}
+.device-identity--btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.device-identity--btn:disabled { opacity: .6; cursor: not-allowed; }
+.device-identity__text { display: flex; flex-direction: column; min-width: 0; }
+.device-identity__title { display: inline-flex; align-items: center; gap: 6px; }
+.device-identity__caret {
+  font-size: 11px; color: var(--subtle);
+  transition: transform .15s ease;
+}
+.device-identity--btn.is-open .device-identity__caret { transform: rotate(180deg); }
+.model-dropdown {
+  min-width: 280px; padding: 8px; border-radius: 12px;
+  background: #ffffff; border: 1px solid #dce0e4;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+}
+.model-dropdown__head {
+  padding: 4px 10px 8px; font-size: 12px; font-weight: 600; color: #58616a;
+}
+.model-dropdown__item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 10px; border: 1px solid transparent; border-radius: 9px;
+  background: transparent; text-align: left; font: inherit; cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.model-dropdown__item:hover { background: #f4f5f7; }
+.model-dropdown__item.is-active { background: #eaf3fc; border-color: #b7d7f6; }
+.model-dropdown__thumb { flex: 0 0 42px; width: 42px; height: 34px; object-fit: contain; }
+.model-dropdown__copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.model-dropdown__top { display: flex; align-items: center; gap: 6px; }
+.model-dropdown__top strong { font-size: 13.5px; font-weight: 650; color: #202428; }
+.model-dropdown__fw {
+  padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  background: #ffffff; border: 1px solid #c5dff8; color: #104b78;
+}
+.model-dropdown__desc { font-size: 11.5px; color: #58616a; }
+.model-dropdown__check { flex: none; color: #0067b8; font-size: 14px; }
+.model-dropdown__hint {
+  margin-top: 8px; padding: 8px 10px 4px; border-top: 1px solid #eceff2;
+  font-size: 11.5px; color: #58616a; line-height: 1.45;
+}
 .device-thumbnail {
   display: block; flex: 0 0 44px; width: 44px; height: 40px;
   background: url('./assets/camera/dc-s5-front.webp') center / contain no-repeat;
@@ -105,6 +154,14 @@ body { background: #fff; }
     --on-tint: #c3e3ff; --accent: #83c4ff; --hover: #30353a;
   }
   .sidebar-support__icon { color: #fbbf24; }
+  .model-dropdown { background: #282a2d; border-color: #454a50; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+  .model-dropdown__head, .model-dropdown__desc, .model-dropdown__hint { color: #b9c1c9; }
+  .model-dropdown__top strong { color: #edf0f3; }
+  .model-dropdown__item:hover { background: #30353a; }
+  .model-dropdown__item.is-active { background: #213b53; border-color: #3a648a; }
+  .model-dropdown__fw { background: #1a2f42; border-color: #3a648a; color: #c3e3ff; }
+  .model-dropdown__check { color: #83c4ff; }
+  .model-dropdown__hint { border-top-color: #454a50; }
 }
 @media (max-width: 1080px) {
   .app-shell .desktop-rail { flex: 0 0 176px !important; width: 176px !important; min-width: 176px !important; max-width: 176px !important; }

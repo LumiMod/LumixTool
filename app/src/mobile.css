@@ -194,25 +194,59 @@ html, body {
   background: linear-gradient(135deg, #ffffff 0%, #eff4fb 100%);
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
   text-align: left;
+  box-sizing: border-box;
+}
+.hero-card__hit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  padding: 0;
+}
+.hero-card__hit:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
 }
 .hero-card__copy {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   max-width: 58%;
+  pointer-events: none;
 }
 .hero-tag {
-  display: inline-block;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: #e2e8f0;
-  color: #475569;
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: rgba(255, 255, 255, 0.9);
+  color: #334155;
+  font-size: 11.5px !important;
   font-weight: 700;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.3px;
+}
+.hero-tag--btn {
+  pointer-events: auto;
+  position: relative;
+  z-index: 3;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  transition: border-color .15s ease, background .15s ease;
+}
+.hero-tag--btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.hero-tag__caret {
+  font-size: 10px;
+  opacity: 0.75;
 }
 .hero-tag.is-live {
   background: var(--blue);
-  color: #ffffff;
+  border-color: var(--blue);
+  color: #ffffff !important;
 }
 .hero-card__copy strong {
   display: block;
@@ -234,6 +268,7 @@ html, body {
   bottom: -14px;
   width: 48%;
   height: 115%;
+  pointer-events: none;
   background: url('./assets/camera/dc-s5-front.webp') center / contain no-repeat;
   filter: drop-shadow(0 8px 14px rgba(15, 23, 42, 0.14));
 }
@@ -811,7 +846,7 @@ html, body {
   to { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mobile-content { animation: none; }
+  .mobile-content, .model-sheet { animation: none; }
 }
 @media (max-width: 360px) {
   .mobile-content { padding: 8px 14px 32px; }
@@ -945,4 +980,122 @@ html, body {
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
+}
+
+/* Camera Model Picker Sheet */
+.model-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1900;
+  display: grid;
+  align-items: end;
+  justify-items: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(4px);
+}
+.model-sheet {
+  width: min(100%, 440px);
+  padding: 18px 18px 20px;
+  border-radius: 22px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+  animation: fade-up .16s ease-out;
+}
+.model-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.model-sheet__head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.model-sheet__close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--muted) !important;
+  font-size: 14px !important;
+}
+.model-sheet__list {
+  display: grid;
+  gap: 10px;
+}
+.model-sheet__item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1.5px solid var(--line);
+  background: #fcfdff;
+  text-align: left;
+  transition: border-color .15s ease, background .15s ease;
+}
+.model-sheet__item.is-active {
+  background: var(--blue-soft);
+  border-color: var(--blue);
+}
+.model-sheet__thumb {
+  flex: 0 0 50px;
+  width: 50px;
+  height: 40px;
+  object-fit: contain;
+}
+.model-sheet__copy {
+  flex: 1;
+  min-width: 0;
+}
+.model-sheet__top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.model-sheet__top strong {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.model-sheet__badge {
+  font-style: normal;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid var(--blue-line);
+  color: var(--blue);
+  font-size: 11px;
+  font-weight: 600;
+}
+.model-sheet__copy small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.model-sheet__check {
+  flex: none;
+  color: var(--blue);
+  font-size: 19px;
+}
+.model-sheet__note {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
 }

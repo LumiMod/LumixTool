@@ -1,6 +1,6 @@
-import { Alert, Badge, Button, Checkbox, ConfigProvider, Flex, Layout, Menu, Select, Space, Typography, theme } from 'antd';
-import { AimOutlined, ExperimentOutlined, ReloadOutlined, SettingOutlined, StarOutlined, UsbOutlined } from '@ant-design/icons';
-import { useEffect, useRef, useState } from 'react';
+import { Alert, Badge, Button, Checkbox, ConfigProvider, Dropdown, Flex, Layout, Menu, Select, Space, Typography, theme } from 'antd';
+import { AimOutlined, CheckOutlined, DownOutlined, ExperimentOutlined, ReloadOutlined, SettingOutlined, StarOutlined, UsbOutlined } from '@ant-design/icons';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import './styles.css';
 import './components/ConnectionGuide.css';
 import './components/CameraButtonGuide.css';
@@ -11,6 +11,7 @@ import Settings from './components/Settings';
 import LanguagePicker from './components/LanguagePicker';
 import { needsDriverSetup } from './components/driverState.mjs';
 import { I18nProvider, useI18n } from './i18n';
+import { CameraModelProvider, useCameraModel } from './cameraModels';
 
 const { Header, Sider, Content } = Layout;
 const { Text, Title } = Typography;
@@ -28,12 +29,14 @@ const desktopTheme = {
   },
 };
 
-export default function App() {
-  return <I18nProvider>
-    <ConfigProvider theme={desktopTheme}>
-      <DesktopApp />
-      <LanguagePicker />
-    </ConfigProvider>
+export default function App({ initialLang = null, initialModel = null } = {}) {
+  return <I18nProvider initialLang={initialLang}>
+    <CameraModelProvider initialModelId={initialModel}>
+      <ConfigProvider theme={desktopTheme}>
+        <DesktopApp />
+        <LanguagePicker />
+      </ConfigProvider>
+    </CameraModelProvider>
   </I18nProvider>;
 }
 
@@ -47,26 +50,37 @@ const TOOL_I18N = {
 
 function DesktopApp() {
   const { t } = useI18n();
-  const device = useDevice(window.api);
+  const { modelId, model: cameraModel, models, setModelId } = useCameraModel();
+  const device = useDevice(typeof window !== 'undefined' ? window.api : null);
   const [chosenPage, setPage] = useState(null);
   const [linkError, setLinkError] = useState('');
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const availableTools = useMemo(
+    () => tools.filter(tool => cameraModel.desktopTools.includes(tool.id)),
+    [cameraModel],
+  );
   const page = chosenPage ?? 'connection';
   const workspace = useRef(null);
   useEffect(() => { workspace.current?.scrollTo(0, 0); }, [page]);
   const { token } = theme.useToken();
   const { env, ready, locked, checking, busy, device: camera } = device;
   useEffect(() => {
-    if (env && !checking) setPage(current => current ?? (ready ? tools[0].id : 'connection'));
-  }, [env, checking, ready]);
+    if (env && !checking) setPage(current => current ?? (ready && availableTools[0] ? availableTools[0].id : 'connection'));
+  }, [env, checking, ready, availableTools]);
+  useEffect(() => {
+    if (chosenPage && chosenPage !== 'connection' && chosenPage !== 'settings' && !availableTools.some(tool => tool.id === chosenPage)) {
+      setPage('connection');
+    }
+  }, [chosenPage, availableTools]);
   const missing = camera.pythonMissing || (env && !env.python);
   const driverNeeded = needsDriverSetup(device.driver);
   const label = busy ? busy.label : checking || !env ? t('status.checking') : missing ? t('status.needPython') : camera.error ? t('status.error') : ready ? t('status.connected') : t('status.disconnected');
   const statusColor = camera.error && !missing ? token.colorError : ready ? token.colorSuccess : busy || checking ? token.colorInfo : token.colorTextQuaternary;
-  const selectedTool = tools.find(tool => tool.id === page);
+  const selectedTool = availableTools.find(tool => tool.id === page);
   const toolMeta = selectedTool && TOOL_I18N[selectedTool.id];
   const menuItems = [
     { key: 'connection', id: 'navConnection', icon: <UsbOutlined />, label: t('nav.connection') },
-    { type: 'group', label: t('nav.tools'), children: tools.map(tool => ({ key: tool.id, icon: tool.icon, label: TOOL_I18N[tool.id] ? t(TOOL_I18N[tool.id].title) : tool.title, 'data-tool': tool.id })) },
+    { type: 'group', label: t('nav.tools'), children: availableTools.map(tool => ({ key: tool.id, icon: tool.icon, label: TOOL_I18N[tool.id] ? t(TOOL_I18N[tool.id].title) : tool.title, 'data-tool': tool.id })) },
     { type: 'divider' },
     { key: 'settings', id: 'navSettings', icon: <SettingOutlined />, label: t('nav.settings') },
   ];
@@ -99,11 +113,65 @@ function DesktopApp() {
     </Sider>
     <Layout className="desktop-main">
       <Header className="device-header">
-        <div className="device-identity">
-          <span className="device-thumbnail" aria-hidden="true" />
-          <div><Text strong id="deviceModel">LUMIX {camera.model || 'DC-S5'}</Text>
-            <Text id="deviceDetail" type="secondary">{ready ? `Service · ${camera.body_version || ''}` : driverNeeded ? t('status.needService') : t('nav.connection')}</Text></div>
-        </div>
+        <Dropdown
+          trigger={['click']}
+          placement="bottomLeft"
+          disabled={!!busy}
+          open={modelMenuOpen}
+          onOpenChange={setModelMenuOpen}
+          popupRender={() => (
+            <div id="cameraModelMenu" className="model-dropdown" role="menu" aria-label={t('model.switchAria')}>
+              <div className="model-dropdown__head">{t('model.sheetTitle')}</div>
+              {models.map(item => {
+                const selected = item.id === modelId;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selected}
+                    data-camera-model={item.id}
+                    className={'model-dropdown__item' + (selected ? ' is-active' : '')}
+                    onClick={() => {
+                      setModelId(item.id);
+                      setModelMenuOpen(false);
+                    }}
+                  >
+                    <img className="model-dropdown__thumb" src={item.frontImage} alt="" aria-hidden="true" />
+                    <span className="model-dropdown__copy">
+                      <span className="model-dropdown__top">
+                        <strong>{item.displayName}</strong>
+                        <span className="model-dropdown__fw">{t('model.fwBadge', { fw: item.firmware })}</span>
+                      </span>
+                      <span className="model-dropdown__desc">{t(item.descKey)}</span>
+                    </span>
+                    {selected && <CheckOutlined className="model-dropdown__check" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+              <div className="model-dropdown__hint">{t('model.onlyS5Hint')}</div>
+            </div>
+          )}
+        >
+          <button
+            type="button"
+            id="cameraModelSwitcher"
+            className={'device-identity device-identity--btn' + (modelMenuOpen ? ' is-open' : '')}
+            aria-label={t('model.switchAria')}
+            aria-haspopup="menu"
+            aria-expanded={modelMenuOpen}
+            disabled={!!busy}
+          >
+            <span className="device-thumbnail" aria-hidden="true" style={{ backgroundImage: `url(${cameraModel.frontImage})` }} />
+            <span className="device-identity__text">
+              <span className="device-identity__title">
+                <Text strong id="deviceModel">{camera.model ? `LUMIX ${camera.model}` : cameraModel.displayName}</Text>
+                <DownOutlined className="device-identity__caret" aria-hidden="true" />
+              </span>
+              <Text id="deviceDetail" type="secondary">{ready ? `Service · ${camera.body_version || ''}` : driverNeeded ? t('status.needService') : t('nav.connection')}</Text>
+            </span>
+          </button>
+        </Dropdown>
         <Space><span id="connectionState" className="connection-state" role="status">
           <Badge color={statusColor} text={<span id="connectionLabel">{label}</span>} /></span>
           <Button id="refreshDevice" aria-label={t('status.refresh')} title={t('status.refresh')} icon={<ReloadOutlined />} loading={checking} disabled={locked} onClick={device.refreshDevice} />
@@ -123,7 +191,7 @@ function DesktopApp() {
               description={<span className="break-text">{camera.error || camera.platformNote || t('mobile.home.cameraSub')}</span>}
               action={<Button onClick={() => setPage(!driverNeeded && missing ? 'settings' : 'connection')}>{!driverNeeded && missing ? t('nav.settings') : t('nav.connection')}</Button>} />}
           </>}
-          {tools.map(({ id, component: Tool }) => <section key={id} hidden={page !== id} data-tool-view={id}><Tool device={device} active={page === id} navigate={setPage} /></section>)}
+          {availableTools.map(({ id, component: Tool }) => <section key={id} hidden={page !== id} data-tool-view={id}><Tool device={device} active={page === id} navigate={setPage} /></section>)}
           <section hidden={page !== 'connection'}><ConnectionGuide device={device} navigate={setPage} active={page === 'connection'} /></section>
           <section hidden={page !== 'settings'}><Settings device={device} /></section>
         </div>
