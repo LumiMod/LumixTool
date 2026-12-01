@@ -94,6 +94,7 @@ function MobileAppShell() {
   const [checking, setChecking] = useState(false);
   const [busyLabel, setBusyLabel] = useState('');
   const [progress, setProgress] = useState(null);
+  const [pendingFlashCommit, setPendingFlashCommit] = useState(null);
   const busyRef = useRef(false);
 
   // Audio page state
@@ -156,6 +157,9 @@ function MobileAppShell() {
       }
     };
     const onUsb = event => {
+      if (event.detail?.reason === 'detached' || event.detail?.reason === 'attached') {
+        setPendingFlashCommit(null);
+      }
       if (!busyRef.current) void refreshDevice(event.detail?.reason === 'attached');
     };
     window.addEventListener('lumix-progress', onProgress);
@@ -196,10 +200,24 @@ function MobileAppShell() {
 
   useEffect(() => { setBurnResult(null); }, [slotTab, presetId, selected]);
 
+  useEffect(() => {
+    if (!device?.connected || device?.error) {
+      setPendingFlashCommit(null);
+      return;
+    }
+    const currentKey = device.deviceSessionKey || (device.mock ? 'mock' : null);
+    setPendingFlashCommit(prev => {
+      if (!prev) return null;
+      if (!currentKey || prev.sessionKey !== currentKey) return null;
+      return prev;
+    });
+  }, [device?.connected, device?.error, device?.deviceSessionKey, device?.mock]);
+
   async function exitMock() {
     if (isBusy) return;
     await runExclusive(t('status.busy'), async () => {
       await invokeNative('setMock', { enabled: false });
+      setPendingFlashCommit(null);
       setBurnResult(null);
       return { ok: true };
     });
@@ -490,6 +508,8 @@ function MobileAppShell() {
           deviceState={device}
           busy={isBusy}
           progress={progress}
+          pendingCommit={pendingFlashCommit}
+          onPendingCommitChange={setPendingFlashCommit}
           onOpenConnect={() => openTool('camera')}
           onSetUnlock={(enable, cinema = false) => runExclusive(
             t('status.busy'),

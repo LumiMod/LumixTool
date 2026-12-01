@@ -30,6 +30,7 @@ const runtime = new Runtime({
   // Release builds ship the official Windows embeddable Python under resources/python.
   bundledPython: app.isPackaged && process.platform === 'win32' ? path.join(process.resourcesPath, 'python', 'python.exe') : null,
   mock: process.env.LUMIXTOOL_MOCK === '1',
+  autoTriggerFlash: process.env.LUMIXTOOL_MOCK === '1',
   onProgress: progress => {
     if (win && !win.isDestroyed()) win.webContents.send('progress', progress);
   },

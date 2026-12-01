@@ -189,6 +189,12 @@ public final class MockCameraTransport implements LumixProtocol.Transport {
             tableWindow[off + 1] = (byte) ((v >>> 8) & 0xFF);
             return;
         }
+        if (a >= LumixProtocol.PB2_RAM_BASE && a + 2 <= LumixProtocol.PB2_RAM_BASE + LumixProtocol.PB2_SIZE) {
+            int off = (int) (a - LumixProtocol.PB2_RAM_BASE);
+            pb2Mem[off] = (byte) (v & 0xFF);
+            pb2Mem[off + 1] = (byte) ((v >>> 8) & 0xFF);
+            return;
+        }
         halfwords.put(a, v);
     }
 

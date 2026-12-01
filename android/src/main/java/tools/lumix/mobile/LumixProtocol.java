@@ -1060,20 +1060,10 @@ public final class LumixProtocol {
             verifyUnlockSignatures(t);
             int unlockedWords = 0;
             int stockWords = 0;
-            int capWord = 0;
-            int ptrNtscUiLo = 0;
-            int ptrPalUiLo = 0;
-            int hdmi1 = 0;
-            int hdmi2 = 0;
             for (long[] patch : UNLOCK_PATCHES) {
                 int v = t.readHalf(patch[0]) & 0xFFFF;
                 if (v == (int) patch[1]) unlockedWords++;
                 if (v == (int) patch[2]) stockWords++;
-                if (patch[0] == 0x868261B6L) capWord = v;
-                else if (patch[0] == 0x866931B8L) ptrNtscUiLo = v;
-                else if (patch[0] == 0x866931D4L) ptrPalUiLo = v;
-                else if (patch[0] == 0x866ACC9CL) hdmi1 = v;
-                else if (patch[0] == 0x8664425CL) hdmi2 = v;
             }
             int cinemaWords = 0;
             boolean cinemaSupported = true;
@@ -1086,15 +1076,29 @@ public final class LumixProtocol {
             int hook1 = t.readHalf(FLASH_HOOK_ADDR + 2L) & 0xFFFF;
             boolean flashStaged = (hook0 == FLASH_HOOK_PATCH[0] && hook1 == FLASH_HOOK_PATCH[1]);
 
-            boolean ramUnlocked = (capWord == 0x2000 && ptrNtscUiLo == 0xD200 && ptrPalUiLo == 0xD360
-                    && hdmi1 == 0xBF00 && hdmi2 == 0xBF00);
+            boolean ramUnlocked = (unlockedWords == UNLOCK_PATCHES.length);
+            boolean ramPartial = (!ramUnlocked) && (stockWords != UNLOCK_PATCHES.length);
             boolean ramCinema = (cinemaWords == CINEMA_PATCHES.length);
 
-            byte[] pb2Buf = readBytes(t, PB2_RAM_BASE, PB2_SIZE);
-            String[] pb2 = classifyPb2Bytes(pb2Buf);
-            String pb2State = pb2[0];
-            String pb2Sha256 = pb2[1];
-            boolean pb2Supported = !"unknown".equals(pb2State);
+            String pb2State = "unknown";
+            String pb2Sha256 = "";
+            boolean pb2Supported = false;
+            String pb2Error = null;
+            try {
+                byte[] pb2Buf = readBytes(t, PB2_RAM_BASE, PB2_SIZE);
+                String[] pb2 = classifyPb2Bytes(pb2Buf);
+                pb2State = pb2[0];
+                pb2Sha256 = pb2[1];
+                pb2Supported = !"unknown".equals(pb2State);
+                if (!pb2Supported) {
+                    pb2Error = "检测到非标准 postboot2 内存内容 (" + pb2Sha256.substring(0, 16)
+                            + "...)，为安全已禁用 Flash 持久化写入（纯 RAM 模式仍可用）";
+                }
+            } catch (Exception pb2Err) {
+                pb2Error = "读取 postboot2 失败 (" + pb2Err.getMessage()
+                        + ")，为安全已禁用 Flash 持久化写入（纯 RAM 模式仍可用）";
+            }
+
             boolean permanentInstalled = "installed_standard".equals(pb2State) || "installed_cinema".equals(pb2State);
             boolean permanentCinema = "installed_cinema".equals(pb2State);
             boolean unlocked = ramUnlocked || permanentInstalled;
@@ -1105,7 +1109,8 @@ public final class LumixProtocol {
             info.put("firmware", "MC801 2.9");
             info.put("unlocked", unlocked);
             info.put("ramUnlocked", ramUnlocked);
-            info.put("fullyUnlocked", unlockedWords == UNLOCK_PATCHES.length || permanentInstalled);
+            info.put("partial", ramPartial);
+            info.put("fullyUnlocked", ramUnlocked || permanentInstalled);
             info.put("stock", isStock);
             info.put("unlockedWords", unlockedWords);
             info.put("verifiedAnchors", SIG_CHECKS.length);
@@ -1119,9 +1124,8 @@ public final class LumixProtocol {
             info.put("permanentInstalled", permanentInstalled);
             info.put("permanentCinema", permanentCinema);
             info.put("flashStaged", flashStaged);
-            if (!pb2Supported) {
-                info.put("pb2Error", "检测到非标准 postboot2 内存内容 (" + pb2Sha256.substring(0, 16)
-                        + "...)，为安全已禁用 Flash 持久化写入（纯 RAM 模式仍可用）");
+            if (pb2Error != null) {
+                info.put("pb2Error", pb2Error);
             }
         } catch (Exception err) {
             info.put("supported", false);
@@ -1263,36 +1267,87 @@ public final class LumixProtocol {
         return out;
     }
 
-    private static boolean prepareHookRegion(Transport t) throws Exception {
+    private static final class HookRegionState {
+        final String kind;
+        final int[] words;
+        HookRegionState(String kind, int[] words) {
+            this.kind = kind;
+            this.words = words;
+        }
+    }
+
+    private static HookRegionState inspectHookRegion(Transport t) throws Exception {
         int[] cur = new int[4];
         for (int k = 0; k < 4; k++) {
             cur[k] = t.readHalf(FLASH_HOOK_REGION_ADDR + k * 2L) & 0xFFFF;
         }
-        if (Arrays.equals(cur, FLASH_HOOK_REGION_STOCK)) return false;
-        if (!Arrays.equals(cur, FLASH_HOOK_REGION_TRAMP)) {
-            throw new Exception(String.format(Locale.US,
-                    "0x866930E8 指令状态异常 (0x%04X 0x%04X 0x%04X 0x%04X)，已拒绝写入 Flash",
-                    cur[0], cur[1], cur[2], cur[3]));
+        if (Arrays.equals(cur, FLASH_HOOK_REGION_STOCK)) {
+            return new HookRegionState("stock", cur);
         }
-        for (int k = 0; k < 4; k++) {
-            long addr = FLASH_HOOK_REGION_ADDR + k * 2L;
-            t.writeHalf(addr, FLASH_HOOK_REGION_STOCK[k]);
-            if ((t.readHalf(addr) & 0xFFFF) != FLASH_HOOK_REGION_STOCK[k]) {
-                throw new Exception("恢复 0x866930E8 原厂指令校验失败");
+        if (Arrays.equals(cur, FLASH_HOOK_REGION_TRAMP)) {
+            return new HookRegionState("trampoline", cur);
+        }
+        if (cur[0] == FLASH_HOOK_REGION_STOCK[0]
+                && cur[1] == FLASH_HOOK_PATCH[0] && cur[2] == FLASH_HOOK_PATCH[1]
+                && cur[3] == FLASH_HOOK_REGION_STOCK[3]) {
+            return new HookRegionState("staged", cur);
+        }
+        if (cur[0] == FLASH_HOOK_REGION_STOCK[0]
+                && cur[1] == FLASH_HOOK_PATCH[0] && cur[2] == FLASH_HOOK_STOCK[1]
+                && cur[3] == FLASH_HOOK_REGION_STOCK[3]) {
+            return new HookRegionState("partial_hook", cur);
+        }
+        for (int k = 1; k < 4; k++) {
+            boolean match = true;
+            for (int i = 0; i < k; i++) {
+                if (cur[i] != FLASH_HOOK_REGION_STOCK[i]) { match = false; break; }
             }
+            for (int i = k; i < 4 && match; i++) {
+                if (cur[i] != FLASH_HOOK_REGION_TRAMP[i]) { match = false; break; }
+            }
+            if (match) return new HookRegionState("partial_tramp_restore", cur);
         }
-        return true;
+        return new HookRegionState("unknown", cur);
     }
 
-    public static void disarmFlashHookAndScratch(Transport t) throws Exception {
+    private static void writeHookRegion(Transport t, int[] target4) throws Exception {
+        for (int k = 0; k < 4; k++) {
+            t.writeHalf(FLASH_HOOK_REGION_ADDR + k * 2L, target4[k]);
+        }
+        int[] got = new int[4];
+        for (int k = 0; k < 4; k++) {
+            got[k] = t.readHalf(FLASH_HOOK_REGION_ADDR + k * 2L) & 0xFFFF;
+        }
+        if (!Arrays.equals(got, target4)) {
+            throw new Exception(String.format(Locale.US,
+                    "0x866930E8 指令回读校验失败 (实际 0x%04X 0x%04X 0x%04X 0x%04X)",
+                    got[0], got[1], got[2], got[3]));
+        }
+    }
+
+    public static void disarmFlashHookOnly(Transport t) throws Exception {
         t.writeHalf(FLASH_HOOK_ADDR, FLASH_HOOK_STOCK[0]);
         t.writeHalf(FLASH_HOOK_ADDR + 2L, FLASH_HOOK_STOCK[1]);
+        int h0 = t.readHalf(FLASH_HOOK_ADDR) & 0xFFFF;
+        int h1 = t.readHalf(FLASH_HOOK_ADDR + 2L) & 0xFFFF;
+        if (h0 != FLASH_HOOK_STOCK[0] || h1 != FLASH_HOOK_STOCK[1]) {
+            throw new Exception(String.format(Locale.US,
+                    "卸载临时 Hook 回读校验失败 (0x%04X 0x%04X)", h0, h1));
+        }
+    }
+
+    public static void clearFlashScratch(Transport t) throws Exception {
         for (int k = 0; k < FLASH_STUB.length; k++) {
             t.writeHalf(FLASH_LOADER_ADDR + k * 2L, 0xFFFF);
         }
         for (int k = 0; k < 10; k++) {
             t.writeHalf(FLASH_STATUS_ADDR + k * 2L, 0xFFFF);
         }
+    }
+
+    public static void disarmFlashHookAndScratch(Transport t) throws Exception {
+        disarmFlashHookOnly(t);
+        clearFlashScratch(t);
     }
 
     public static JSONObject stageFlashUnlock(Transport t, String action, boolean cinema,
@@ -1311,7 +1366,21 @@ public final class LumixProtocol {
         if (wantCinema) {
             verifyCinemaAnchors(t);
         }
-        boolean trampRestored = prepareHookRegion(t);
+
+        // Read-only pre-check of 0x866930E8 BEFORE writing any staging buffer or touching hooks.
+        HookRegionState hookState = inspectHookRegion(t);
+        if ("unknown".equals(hookState.kind)) {
+            throw new Exception(String.format(Locale.US,
+                    "0x866930E8 指令状态异常 (0x%04X 0x%04X 0x%04X 0x%04X)，已拒绝写入 Flash",
+                    hookState.words[0], hookState.words[1], hookState.words[2], hookState.words[3]));
+        }
+        if ("staged".equals(hookState.kind)) {
+            byte[] prevStatus = readBytes(t, FLASH_STATUS_ADDR, 20);
+            if (u32LE(prevStatus, 0) == 1L) {
+                throw new Exception("检测到尚未校验的已触发 Flash 提交，请先执行校验后再重新暂存");
+            }
+        }
+
         byte[] img = "install".equals(action) ? buildPostboot2Image(wantCinema) : makeStockPb2();
         byte[] stubBytes = new byte[FLASH_STUB.length * 2];
         for (int k = 0; k < FLASH_STUB.length; k++) {
@@ -1321,6 +1390,8 @@ public final class LumixProtocol {
 
         int total = img.length / 2 + 10 + FLASH_STUB.length + 2;
         int[] done = {0};
+        // Stage image, zero status, and stage stub BEFORE modifying 0x866930E8 so any failure leaves
+        // an existing permanent trampoline completely untouched.
         writeBytesWithProgress(t, FLASH_SRC_RAM, img, done, total, 32, listener);
         if (!Arrays.equals(readBytes(t, FLASH_SRC_RAM, img.length), img)) {
             throw new Exception("暂存区 0x870F0000 2048 字节回读校验不一致，已中止");
@@ -1336,10 +1407,32 @@ public final class LumixProtocol {
             throw new Exception("Flash 加载器 0x870DD000 回读校验不一致，已中止");
         }
 
-        t.writeHalf(FLASH_HOOK_ADDR, FLASH_HOOK_PATCH[0]);
-        done[0]++;
-        t.writeHalf(FLASH_HOOK_ADDR + 2L, FLASH_HOOK_PATCH[1]);
-        done[0]++;
+        boolean trampRestored = "trampoline".equals(hookState.kind) || "partial_tramp_restore".equals(hookState.kind);
+        int[] rollbackTarget = ("stock".equals(hookState.kind) || "trampoline".equals(hookState.kind))
+                ? hookState.words
+                : FLASH_HOOK_REGION_STOCK;
+        try {
+            if (!Arrays.equals(hookState.words, FLASH_HOOK_REGION_STOCK)) {
+                writeHookRegion(t, FLASH_HOOK_REGION_STOCK);
+            }
+            t.writeHalf(FLASH_HOOK_ADDR, FLASH_HOOK_PATCH[0]);
+            done[0]++;
+            t.writeHalf(FLASH_HOOK_ADDR + 2L, FLASH_HOOK_PATCH[1]);
+            done[0]++;
+            int h0 = t.readHalf(FLASH_HOOK_ADDR) & 0xFFFF;
+            int h1 = t.readHalf(FLASH_HOOK_ADDR + 2L) & 0xFFFF;
+            if (h0 != FLASH_HOOK_PATCH[0] || h1 != FLASH_HOOK_PATCH[1]) {
+                throw new Exception(String.format(Locale.US,
+                        "临时 Hook 回读校验不一致 (0x%04X 0x%04X)", h0, h1));
+            }
+        } catch (Exception err) {
+            try {
+                writeHookRegion(t, rollbackTarget);
+            } catch (Exception ignored) {
+                // Best-effort rollback if transport is still reachable.
+            }
+            throw err;
+        }
         if (listener != null) listener.onProgress(total, total);
 
         JSONArray logs = new JSONArray();
@@ -1363,6 +1456,8 @@ public final class LumixProtocol {
             throw new IllegalArgumentException("action must be install or uninstall");
         }
         boolean wantCinema = "install".equals(action) && cinema;
+        verifyUnlockSignatures(t);
+
         byte[] statusRaw = readBytes(t, FLASH_STATUS_ADDR, 20);
         long ran = u32LE(statusRaw, 0);
         long wrc = u32LE(statusRaw, 4);
@@ -1380,27 +1475,35 @@ public final class LumixProtocol {
             return notYet;
         }
 
+        // First disarm only the temporary hook (if still armed) so opening the menu again cannot
+        // re-trigger Flash write, while preserving FLASH_STATUS_ADDR & FLASH_RB_RAM for retry.
+        HookRegionState hookState = inspectHookRegion(t);
+        if ("staged".equals(hookState.kind) || "partial_hook".equals(hookState.kind)) {
+            disarmFlashHookOnly(t);
+        }
+
         byte[] expected = "install".equals(action) ? buildPostboot2Image(wantCinema) : makeStockPb2();
-        Exception cleanupErr = null;
+        if (listener != null) listener.onProgress(1, 3);
+        // If readBytes fails here (transient USB glitch), FLASH_STATUS_ADDR & FLASH_RB_RAM remain
+        // intact so retrying verifyFlashUnlock can still verify the original commit.
+        byte[] rb = readBytes(t, FLASH_RB_RAM, 2048);
+        if (listener != null) listener.onProgress(2, 3);
         int mism = 0;
+        for (int i = 0; i < 2048; i++) {
+            if (rb[i] != expected[i]) mism++;
+        }
+
+        // Definitive verification outcome obtained: now clear loader stub and commit status scratch.
+        Exception cleanupErr = null;
         try {
-            if (listener != null) listener.onProgress(1, 3);
-            byte[] rb = readBytes(t, FLASH_RB_RAM, 2048);
-            if (listener != null) listener.onProgress(2, 3);
-            for (int i = 0; i < 2048; i++) {
-                if (rb[i] != expected[i]) mism++;
-            }
-        } finally {
-            try {
-                disarmFlashHookAndScratch(t);
-            } catch (Exception ce) {
-                cleanupErr = ce;
-            }
+            clearFlashScratch(t);
+        } catch (Exception ce) {
+            cleanupErr = ce;
         }
         if (listener != null) listener.onProgress(3, 3);
 
         if (cleanupErr != null) {
-            throw new Exception("写入后清理临时 Hook 失败：" + cleanupErr.getMessage());
+            throw new Exception("写入后清理暂存区失败：" + cleanupErr.getMessage());
         }
         if (wrc != 0L || rrc != 0L) {
             throw new Exception(String.format(Locale.US,
@@ -1428,7 +1531,44 @@ public final class LumixProtocol {
     }
 
     public static JSONObject cancelFlashUnlock(Transport t) throws Exception {
-        disarmFlashHookAndScratch(t);
+        verifyUnlockSignatures(t);
+        HookRegionState hookState = inspectHookRegion(t);
+        if ("unknown".equals(hookState.kind)) {
+            throw new UnsupportedFirmwareException(String.format(Locale.US,
+                    "0x866930E8 指令状态异常 (0x%04X 0x%04X 0x%04X 0x%04X)，已拒绝执行取消清理",
+                    hookState.words[0], hookState.words[1], hookState.words[2], hookState.words[3]));
+        }
+
+        byte[] statusRaw = readBytes(t, FLASH_STATUS_ADDR, 20);
+        long ran = u32LE(statusRaw, 0);
+        if (ran == 1L) {
+            if ("staged".equals(hookState.kind) || "partial_hook".equals(hookState.kind)) {
+                disarmFlashHookOnly(t);
+            }
+            JSONObject already = new JSONObject();
+            already.put("ok", false);
+            already.put("alreadyTriggered", true);
+            already.put("error", "相机已通过菜单触发 Flash 写入，无法取消。临时 Hook 已卸载并保留了校验记录，请点击「完成校验」确认结果；如需恢复原厂请在校验后执行「卸载持久解锁」。");
+            return already;
+        }
+
+        if ("stock".equals(hookState.kind) || "trampoline".equals(hookState.kind)) {
+            JSONArray logs = new JSONArray();
+            logs.put("当前无待取消的 Flash 暂存任务，未修改相机内存");
+            JSONObject out = new JSONObject();
+            out.put("ok", true);
+            out.put("cancelled", false);
+            out.put("alreadyClean", true);
+            out.put("logs", logs);
+            return out;
+        }
+
+        if ("partial_tramp_restore".equals(hookState.kind)) {
+            writeHookRegion(t, FLASH_HOOK_REGION_STOCK);
+            clearFlashScratch(t);
+        } else {
+            disarmFlashHookAndScratch(t);
+        }
         JSONArray logs = new JSONArray();
         logs.put("已取消 Flash 提交并卸载临时 Hook 与暂存存根（未写入内部存储）");
         JSONObject out = new JSONObject();

@@ -465,9 +465,147 @@ class UnlockTests(unittest.TestCase):
         self.assertTrue(json.loads(lines[-1])['ok'])
         self.assertEqual(self.svc.get(focus.CAP_WORD_ADDR, 2), struct.pack('<H', 0x4628))
         self.assertEqual(self.svc.get(0x86514FBC, 2), struct.pack('<H', 0xD006))
-        for bad in (['set-unlock', '2'], ['set-unlock'], ['set-unlock', '1', '9'], ['flash-stage', 'bad']):
+        for bad in (['set-unlock', '2'], ['set-unlock'], ['set-unlock', '1', '9'], ['flash-stage', 'bad'], ['flash-cancel', 'install']):
             result = json.loads(self.cli(bad)[-1])
             self.assertFalse(result['ok'])
+
+    def test_ram_unlocked_requires_complete_pointers_and_pb2_read_error_keeps_ram_supported(self):
+        self.seed_unlock(unlocked=True)
+        # Half-restore NTSC whitelist pointer (low halfword stock 0x5E30, high halfword unlocked 0x870D)
+        self.svc.put(0x86462C34, struct.pack('<H', 0x5E30))
+        info = focus.inspect_unlock(self.svc)
+        self.assertTrue(info['supported'])
+        self.assertFalse(info['ramUnlocked'])
+        self.assertTrue(info['partial'])
+
+        # Failure reading postboot2 must only disable Flash, leaving RAM unlock supported
+        self.seed_unlock(unlocked=False)
+        orig_read_bytes = focus.read_bytes
+
+        def fail_pb2(svc, addr, length):
+            if addr == focus.PB2_RAM_BASE:
+                raise RuntimeError('simulated pb2 read error')
+            return orig_read_bytes(svc, addr, length)
+
+        focus.read_bytes = fail_pb2
+        try:
+            pb2_err_info = focus.inspect_unlock(self.svc)
+        finally:
+            focus.read_bytes = orig_read_bytes
+        self.assertTrue(pb2_err_info['supported'])
+        self.assertFalse(pb2_err_info['pb2Supported'])
+        self.assertIn('simulated pb2 read error', pb2_err_info['pb2Error'])
+
+    def test_flash_safety_recovery_trampoline_halfhook_retry_and_cancel_guard(self):
+        # 1. cancel_flash_unlock verifies anchors and writes ZERO bytes when clean
+        self.seed_unlock()
+        self.svc.writes.clear()
+        clean_res = focus.cancel_flash_unlock(self.svc)
+        self.assertTrue(clean_res['ok'])
+        self.assertFalse(clean_res['cancelled'])
+        self.assertTrue(clean_res['alreadyClean'])
+        self.assertEqual(self.svc.writes, [])
+
+        # Bad anchor -> cancel refuses without writing
+        self.svc.put(0x86F15E84, struct.pack('<H', 0x0000))
+        self.svc.writes.clear()
+        with self.assertRaises(focus.UnsupportedFirmware):
+            focus.cancel_flash_unlock(self.svc)
+        self.assertEqual(self.svc.writes, [])
+
+        # 2. Existing permanent trampoline stays intact if image readback fails during stage
+        self.seed_unlock(pb2='installed_standard')
+        for k, val in enumerate(focus.FLASH_HOOK_REGION_TRAMP):
+            self.svc.put(focus.FLASH_HOOK_REGION_ADDR + k * 2, struct.pack('<H', val))
+        orig_read_bytes = focus.read_bytes
+
+        def corrupt_src_rb(svc, addr, length):
+            data = orig_read_bytes(svc, addr, length)
+            if addr == focus.FLASH_SRC_RAM:
+                return b'\x00' * length
+            return data
+
+        focus.read_bytes = corrupt_src_rb
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(RuntimeError):
+                    focus.stage_flash_unlock(self.svc, 'install', cinema=True)
+        finally:
+            focus.read_bytes = orig_read_bytes
+        got_region = struct.unpack_from('<4H', self.svc.get(focus.FLASH_HOOK_REGION_ADDR, 8), 0)
+        self.assertEqual(got_region, focus.FLASH_HOOK_REGION_TRAMP)
+
+        # 3. Failure on second hook halfword rolls back original trampoline, and partial_hook is recoverable
+        orig_write_half = focus.write_half
+
+        def fail_second_hook(svc, addr, val):
+            if addr == focus.FLASH_HOOK_ADDR + 2 and val == focus.FLASH_HOOK_PATCH[1]:
+                raise RuntimeError('usb disconnect on second hook halfword')
+            return orig_write_half(svc, addr, val)
+
+        focus.write_half = fail_second_hook
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(RuntimeError):
+                    focus.stage_flash_unlock(self.svc, 'install', cinema=True)
+        finally:
+            focus.write_half = orig_write_half
+        got_region = struct.unpack_from('<4H', self.svc.get(focus.FLASH_HOOK_REGION_ADDR, 8), 0)
+        self.assertEqual(got_region, focus.FLASH_HOOK_REGION_TRAMP)
+
+        # Simulate disconnected half-written hook on reconnect -> cancel cleans it safely
+        self.seed_unlock()
+        self.svc.put(focus.FLASH_HOOK_ADDR, struct.pack('<HH', focus.FLASH_HOOK_PATCH[0], focus.FLASH_HOOK_STOCK[1]))
+        cleaned = focus.cancel_flash_unlock(self.svc)
+        self.assertTrue(cleaned['ok'])
+        self.assertTrue(cleaned['cancelled'])
+        self.assertEqual(
+            struct.unpack_from('<HH', self.svc.get(focus.FLASH_HOOK_ADDR, 4), 0),
+            focus.FLASH_HOOK_STOCK,
+        )
+
+        # 4. Transient readback failure during verify preserves FLASH_STATUS_ADDR for retry,
+        #    and cancel after trigger refuses with alreadyTriggered=True while preserving verify path
+        self.seed_unlock()
+        with contextlib.redirect_stdout(io.StringIO()):
+            focus.stage_flash_unlock(self.svc, 'install', cinema=False)
+        staged_img = self.svc.get(focus.FLASH_SRC_RAM, 2048)
+        self.svc.put(focus.FLASH_RB_RAM, staged_img)
+        self.svc.put(focus.PB2_RAM_BASE, staged_img)
+        self.svc.put(focus.FLASH_STATUS_ADDR, struct.pack('<5I', 1, 0, 0, 0x44414F4C, 0x076E7000))
+
+        # Cancel after trigger must NOT claim "not written" and must keep FLASH_STATUS_ADDR intact
+        post_trigger_cancel = focus.cancel_flash_unlock(self.svc)
+        self.assertFalse(post_trigger_cancel['ok'])
+        self.assertTrue(post_trigger_cancel['alreadyTriggered'])
+        # Hook is disarmed to prevent double write
+        self.assertEqual(
+            struct.unpack_from('<HH', self.svc.get(focus.FLASH_HOOK_ADDR, 4), 0),
+            focus.FLASH_HOOK_STOCK,
+        )
+
+        # First verify attempt hits transient USB error reading FLASH_RB_RAM
+        fail_once = {'flag': True}
+
+        def flaky_rb(svc, addr, length):
+            if addr == focus.FLASH_RB_RAM and fail_once['flag']:
+                fail_once['flag'] = False
+                raise RuntimeError('transient usb readback error')
+            return orig_read_bytes(svc, addr, length)
+
+        focus.read_bytes = flaky_rb
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(RuntimeError):
+                    focus.verify_flash_unlock(self.svc, 'install', cinema=False)
+        finally:
+            focus.read_bytes = orig_read_bytes
+
+        # Retry succeeds because FLASH_STATUS_ADDR & FLASH_RB_RAM were preserved!
+        with contextlib.redirect_stdout(io.StringIO()):
+            retried = focus.verify_flash_unlock(self.svc, 'install', cinema=False)
+        self.assertTrue(retried['ok'])
+        self.assertTrue(retried['verified'])
 
 
 class UpdateBypassTests(unittest.TestCase):

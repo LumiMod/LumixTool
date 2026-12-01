@@ -569,20 +569,24 @@ def inspect_unlock(svc):
         cinema_words = sum(1 for patch, value in zip(CINEMA_PATCHES, cinema_values) if value == patch[1])
         cinema_supported = all(value in (patch[1], patch[2]) for patch, value in zip(CINEMA_PATCHES, cinema_values))
 
-        by_addr = {patch[0]: value for patch, value in zip(UNLOCK_PATCHES, patch_values)}
-        ram_unlocked = (
-            by_addr[0x868261B6] == 0x2000
-            and by_addr[0x866931B8] == 0xD200
-            and by_addr[0x866931D4] == 0xD360
-            and by_addr[0x866ACC9C] == 0xBF00
-            and by_addr[0x8664425C] == 0xBF00
-        )
+        ram_unlocked = unlocked_words == len(UNLOCK_PATCHES)
+        ram_partial = (not ram_unlocked) and (stock_words != len(UNLOCK_PATCHES))
         ram_cinema = cinema_words == len(CINEMA_PATCHES)
         flash_staged = hook_vals == FLASH_HOOK_PATCH
 
-        pb2_buf = read_bytes(svc, PB2_RAM_BASE, PB2_SIZE)
-        pb2_state, pb2_sha256 = classify_pb2_bytes(pb2_buf)
-        pb2_supported = pb2_state != "unknown"
+        pb2_state = "unknown"
+        pb2_sha256 = ""
+        pb2_supported = False
+        pb2_error = None
+        try:
+            pb2_buf = read_bytes(svc, PB2_RAM_BASE, PB2_SIZE)
+            pb2_state, pb2_sha256 = classify_pb2_bytes(pb2_buf)
+            pb2_supported = pb2_state != "unknown"
+            if not pb2_supported:
+                pb2_error = "检测到非标准 postboot2 内存内容 (%s...)，为安全已禁用 Flash 持久化写入（纯 RAM 模式仍可用）" % pb2_sha256[:16]
+        except Exception as pb2_exc:
+            pb2_error = "读取 postboot2 失败 (%s)，为安全已禁用 Flash 持久化写入（纯 RAM 模式仍可用）" % pb2_exc
+
         permanent_installed = pb2_state in ("installed_standard", "installed_cinema")
         permanent_cinema = pb2_state == "installed_cinema"
 
@@ -595,7 +599,8 @@ def inspect_unlock(svc):
             "firmware": "MC801 2.9",
             "unlocked": unlocked,
             "ramUnlocked": ram_unlocked,
-            "fullyUnlocked": unlocked_words == len(UNLOCK_PATCHES) or permanent_installed,
+            "partial": ram_partial,
+            "fullyUnlocked": ram_unlocked or permanent_installed,
             "stock": is_stock,
             "unlockedWords": unlocked_words,
             "verifiedAnchors": len(SIG_CHECKS),
@@ -610,8 +615,8 @@ def inspect_unlock(svc):
             "permanentCinema": permanent_cinema,
             "flashStaged": flash_staged,
         })
-        if not pb2_supported:
-            info["pb2Error"] = "检测到非标准 postboot2 内存内容 (%s...)，为安全已禁用 Flash 持久化写入（纯 RAM 模式仍可用）" % pb2_sha256[:16]
+        if pb2_error:
+            info["pb2Error"] = pb2_error
     except Exception as exc:  # wrong body, wrong addresses or a dropped USB frame
         info.update({"supported": False, "unlocked": False, "error": str(exc)})
     return info
@@ -723,30 +728,57 @@ def apply_unlock(svc, enable, cinema=False):
     }
 
 
-def _prepare_hook_region(svc):
+def _inspect_hook_region(svc):
+    """Read and classify the 4 halfwords at 0x866930E8 without writing."""
     cur = tuple(read_halves(svc, [FLASH_HOOK_REGION_ADDR + k * 2 for k in range(4)]))
     if cur == FLASH_HOOK_REGION_STOCK:
-        return False
-    if cur != FLASH_HOOK_REGION_TRAMP:
-        raise RuntimeError(
-            "0x866930E8 指令状态异常 (%s)，已拒绝写入 Flash"
-            % " ".join("0x%04X" % v for v in cur)
-        )
-    for k, val in enumerate(FLASH_HOOK_REGION_STOCK):
+        return "stock", cur
+    if cur == FLASH_HOOK_REGION_TRAMP:
+        return "trampoline", cur
+    if cur[0] == FLASH_HOOK_REGION_STOCK[0] and cur[1:3] == FLASH_HOOK_PATCH and cur[3] == FLASH_HOOK_REGION_STOCK[3]:
+        return "staged", cur
+    if cur == (FLASH_HOOK_REGION_STOCK[0], FLASH_HOOK_PATCH[0], FLASH_HOOK_STOCK[1], FLASH_HOOK_REGION_STOCK[3]):
+        return "partial_hook", cur
+    for k in range(1, 4):
+        if cur[:k] == FLASH_HOOK_REGION_STOCK[:k] and cur[k:] == FLASH_HOOK_REGION_TRAMP[k:]:
+            return "partial_tramp_restore", cur
+    return "unknown", cur
+
+
+def _write_hook_region(svc, target_4):
+    for k, val in enumerate(target_4):
         addr = FLASH_HOOK_REGION_ADDR + k * 2
         write_half(svc, addr, val)
-        if read_half(svc, addr) != val:
-            raise RuntimeError("恢复 0x866930E8 原厂指令校验失败")
-    return True
+    got = tuple(read_halves(svc, [FLASH_HOOK_REGION_ADDR + k * 2 for k in range(4)]))
+    if got != tuple(target_4):
+        raise RuntimeError(
+            "0x866930E8 指令回读校验失败 (实际 %s，期望 %s)"
+            % (" ".join("0x%04X" % v for v in got), " ".join("0x%04X" % v for v in target_4))
+        )
 
 
-def disarm_flash_hook_and_scratch(svc):
+def disarm_flash_hook_only(svc):
+    """Restore only the 2-halfword temporary hook at FLASH_HOOK_ADDR to stock and verify."""
     write_half(svc, FLASH_HOOK_ADDR, FLASH_HOOK_STOCK[0])
     write_half(svc, FLASH_HOOK_ADDR + 2, FLASH_HOOK_STOCK[1])
+    got = tuple(read_halves(svc, [FLASH_HOOK_ADDR, FLASH_HOOK_ADDR + 2]))
+    if got != FLASH_HOOK_STOCK:
+        raise RuntimeError(
+            "卸载临时 Hook 回读校验失败 (0x%04X 0x%04X)" % (got[0], got[1])
+        )
+
+
+def clear_flash_scratch(svc):
+    """Wipe FLASH_LOADER_ADDR and FLASH_STATUS_ADDR after a definitive verification or cancel."""
     for k in range(len(FLASH_STUB)):
         write_half(svc, FLASH_LOADER_ADDR + k * 2, 0xFFFF)
     for k in range(10):
         write_half(svc, FLASH_STATUS_ADDR + k * 2, 0xFFFF)
+
+
+def disarm_flash_hook_and_scratch(svc):
+    disarm_flash_hook_only(svc)
+    clear_flash_scratch(svc)
 
 
 def stage_flash_unlock(svc, action, cinema=False):
@@ -765,12 +797,26 @@ def stage_flash_unlock(svc, action, cinema=False):
     if want_cinema:
         verify_cinema_anchors(svc)
 
-    tramp_restored = _prepare_hook_region(svc)
+    # Read-only pre-check of 0x866930E8 BEFORE writing any staging buffer or touching hooks.
+    hook_state, orig_region = _inspect_hook_region(svc)
+    if hook_state == "unknown":
+        raise RuntimeError(
+            "0x866930E8 指令状态异常 (%s)，已拒绝写入 Flash"
+            % " ".join("0x%04X" % v for v in orig_region)
+        )
+    if hook_state == "staged":
+        prev_status = read_bytes(svc, FLASH_STATUS_ADDR, 20)
+        prev_ran = struct.unpack_from("<I", prev_status, 0)[0]
+        if prev_ran == 1:
+            raise RuntimeError("检测到尚未校验的已触发 Flash 提交，请先执行校验后再重新暂存")
+
     img = build_postboot2_image(want_cinema) if action == "install" else make_stock_pb2()
     stub_bytes = struct.pack("<%dH" % len(FLASH_STUB), *FLASH_STUB)
 
     total = len(img) // 2 + 10 + len(FLASH_STUB) + 2
     done = [0]
+    # Stage image, zero status, and stage stub BEFORE modifying 0x866930E8 so any failure leaves
+    # an existing permanent trampoline completely untouched.
     _write_bytes_with_progress(svc, FLASH_SRC_RAM, img, done, total, step=32)
     if read_bytes(svc, FLASH_SRC_RAM, len(img)) != img:
         raise RuntimeError("暂存区 0x870F0000 2048 字节回读校验不一致，已中止")
@@ -784,10 +830,27 @@ def stage_flash_unlock(svc, action, cinema=False):
     if read_bytes(svc, FLASH_LOADER_ADDR, len(stub_bytes)) != stub_bytes:
         raise RuntimeError("Flash 加载器 0x870DD000 回读校验不一致，已中止")
 
-    write_half(svc, FLASH_HOOK_ADDR, FLASH_HOOK_PATCH[0])
-    done[0] += 1
-    write_half(svc, FLASH_HOOK_ADDR + 2, FLASH_HOOK_PATCH[1])
-    done[0] += 1
+    # Now mutate 0x866930E8 with rollback to orig_region on any error or readback mismatch.
+    tramp_restored = hook_state in ("trampoline", "partial_tramp_restore")
+    rollback_target = orig_region if hook_state in ("stock", "trampoline") else FLASH_HOOK_REGION_STOCK
+    try:
+        if orig_region != FLASH_HOOK_REGION_STOCK:
+            _write_hook_region(svc, FLASH_HOOK_REGION_STOCK)
+        write_half(svc, FLASH_HOOK_ADDR, FLASH_HOOK_PATCH[0])
+        done[0] += 1
+        write_half(svc, FLASH_HOOK_ADDR + 2, FLASH_HOOK_PATCH[1])
+        done[0] += 1
+        got_hook = tuple(read_halves(svc, [FLASH_HOOK_ADDR, FLASH_HOOK_ADDR + 2]))
+        if got_hook != FLASH_HOOK_PATCH:
+            raise RuntimeError(
+                "临时 Hook 回读校验不一致 (0x%04X 0x%04X)" % (got_hook[0], got_hook[1])
+            )
+    except Exception:
+        try:
+            _write_hook_region(svc, rollback_target)
+        except Exception:
+            pass
+        raise
     print("PROGRESS %d %d" % (total, total), flush=True)
 
     logs = [
@@ -812,6 +875,8 @@ def verify_flash_unlock(svc, action, cinema=False):
         raise ValueError("action must be install or uninstall")
     want_cinema = bool(action == "install" and cinema)
 
+    verify_unlock_signatures(svc)
+
     status_raw = read_bytes(svc, FLASH_STATUS_ADDR, 20)
     ran, wrc, rrc, hdr0, dst = struct.unpack_from("<5I", status_raw, 0)
     if ran != 1:
@@ -824,23 +889,30 @@ def verify_flash_unlock(svc, action, cinema=False):
             "error": "尚未检测到相机菜单触发：请保持 USB 连接，在相机上打开 MENU → 视频 → 录制质量，看到列表后再点击「完成校验」。",
         }
 
+    # First disarm only the temporary hook (if still armed) so opening the menu again cannot
+    # re-trigger a second Flash write, while preserving FLASH_STATUS_ADDR & FLASH_RB_RAM for retry.
+    hook_state, _orig = _inspect_hook_region(svc)
+    if hook_state in ("staged", "partial_hook"):
+        disarm_flash_hook_only(svc)
+
     expected = build_postboot2_image(want_cinema) if action == "install" else make_stock_pb2()
+    print("PROGRESS 1 3", flush=True)
+    # If read_bytes fails here (transient USB glitch), FLASH_STATUS_ADDR & FLASH_RB_RAM remain
+    # intact so the user can retry verify_flash_unlock without losing the commit record.
+    rb = read_bytes(svc, FLASH_RB_RAM, 2048)
+    print("PROGRESS 2 3", flush=True)
+    mism = sum(1 for a, b in zip(rb, expected) if a != b)
+
+    # Definitive verification outcome obtained: now clear loader stub and commit status scratch.
     cleanup_err = None
-    mism = 0
     try:
-        print("PROGRESS 1 3", flush=True)
-        rb = read_bytes(svc, FLASH_RB_RAM, 2048)
-        print("PROGRESS 2 3", flush=True)
-        mism = sum(1 for a, b in zip(rb, expected) if a != b)
-    finally:
-        try:
-            disarm_flash_hook_and_scratch(svc)
-        except Exception as exc:
-            cleanup_err = exc
+        clear_flash_scratch(svc)
+    except Exception as exc:
+        cleanup_err = exc
     print("PROGRESS 3 3", flush=True)
 
     if cleanup_err is not None:
-        raise RuntimeError("写入后清理临时 Hook 失败：%s" % cleanup_err)
+        raise RuntimeError("写入后清理暂存区失败：%s" % cleanup_err)
     if wrc != 0 or rrc != 0:
         raise RuntimeError("Flash 写入返回错误 (wrc=0x%08X rrc=0x%08X)，临时 Hook 已还原" % (wrc, rrc))
     if mism != 0:
@@ -866,7 +938,38 @@ def verify_flash_unlock(svc, action, cinema=False):
 
 def cancel_flash_unlock(svc):
     """Cancel a staged Flash commit and disarm the hook without touching Flash."""
-    disarm_flash_hook_and_scratch(svc)
+    verify_unlock_signatures(svc)
+    hook_state, orig_region = _inspect_hook_region(svc)
+    if hook_state == "unknown":
+        raise UnsupportedFirmware(
+            "0x866930E8 指令状态异常 (%s)，已拒绝执行取消清理"
+            % " ".join("0x%04X" % v for v in orig_region)
+        )
+
+    status_raw = read_bytes(svc, FLASH_STATUS_ADDR, 20)
+    ran = struct.unpack_from("<I", status_raw, 0)[0]
+    if ran == 1:
+        if hook_state in ("staged", "partial_hook"):
+            disarm_flash_hook_only(svc)
+        return {
+            "ok": False,
+            "alreadyTriggered": True,
+            "error": "相机已通过菜单触发 Flash 写入，无法取消。临时 Hook 已卸载并保留了校验记录，请点击「完成校验」确认结果；如需恢复原厂请在校验后执行「卸载持久解锁」。",
+        }
+
+    if hook_state in ("stock", "trampoline"):
+        return {
+            "ok": True,
+            "cancelled": False,
+            "alreadyClean": True,
+            "logs": ["当前无待取消的 Flash 暂存任务，未修改相机内存"],
+        }
+
+    if hook_state == "partial_tramp_restore":
+        _write_hook_region(svc, FLASH_HOOK_REGION_STOCK)
+        clear_flash_scratch(svc)
+    else:
+        disarm_flash_hook_and_scratch(svc)
     return {
         "ok": True,
         "cancelled": True,
@@ -1651,6 +1754,8 @@ def main():
             raise ValueError("flash-verify cinema flag must be 0 or 1")
         cmd_flash_verify(a.args[0], cinema=(len(a.args) == 2 and a.args[1] == "1"))
     elif a.cmd == "flash-cancel":
+        if a.args:
+            raise ValueError("flash-cancel takes no arguments")
         cmd_flash_cancel()
     elif a.cmd == "set-lut":
         if len(a.args) < 1 or a.args[0] not in ("0", "1"):

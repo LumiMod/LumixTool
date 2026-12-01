@@ -51,12 +51,24 @@ test('open gate v1.7 RAM unlock, Cinema Mode, and Flash persistence lifecycle in
   assert.equal(restored.unlock.cinemaMode, false);
   assert.equal(restored.unlock.stock, true);
 
-  // Flash persistence stage -> verify -> uninstall
+  // Verify before stage must fail and leave pb2State unchanged
+  const verifyBeforeStage = await runtime.verifyFlashUnlock({ action: 'install', cinema: true });
+  assert.equal(verifyBeforeStage.ok, false);
+  assert.equal(verifyBeforeStage.notTriggered, true);
+  assert.equal((await runtime.status()).unlock.pb2State, 'stock');
+
+  // Flash persistence stage -> verify (before trigger fails) -> simulate trigger -> verify succeeds
   const staged = await runtime.stageFlashUnlock({ action: 'install', cinema: true });
   assert.equal(staged.ok, true);
   assert.equal(staged.staged, true);
   assert.equal((await runtime.status()).unlock.flashStaged, true);
 
+  const notTriggered = await runtime.verifyFlashUnlock({ action: 'install', cinema: true });
+  assert.equal(notTriggered.ok, false);
+  assert.equal(notTriggered.notTriggered, true);
+  assert.equal((await runtime.status()).unlock.pb2State, 'stock');
+
+  assert.equal(runtime.simulateFlashMenuTrigger(), true);
   const verified = await runtime.verifyFlashUnlock({ action: 'install', cinema: true });
   assert.equal(verified.ok, true);
   assert.equal(verified.verified, true);
@@ -67,10 +79,14 @@ test('open gate v1.7 RAM unlock, Cinema Mode, and Flash persistence lifecycle in
   assert.equal(perm.unlock.unlocked, true);
   assert.equal(perm.unlock.flashStaged, false);
 
-  // Cancel flow
+  // Cancel flow clears staged state and subsequent verify must fail without changing pb2State
   await runtime.stageFlashUnlock({ action: 'uninstall', cinema: false });
   assert.equal((await runtime.cancelFlashUnlock()).ok, true);
   assert.equal((await runtime.status()).unlock.flashStaged, false);
+  const afterCancelVerify = await runtime.verifyFlashUnlock({ action: 'uninstall', cinema: false });
+  assert.equal(afterCancelVerify.ok, false);
+  assert.equal(afterCancelVerify.notTriggered, true);
+  assert.equal((await runtime.status()).unlock.pb2State, 'installed_cinema');
 });
 
 test('open gate refuses unverified mock firmware, bad arguments and non-Windows live mode', async t => {
@@ -186,10 +202,19 @@ test('desktop open gate renders mode chooser, Cinema Mode, RAM/Flash states, war
     assert.ok(permHtml.includes('id="btnChangePermOptions"'));
     assert.ok(!permHtml.includes('id="flashRiskModal"'));
 
-    // Flash Staged: shows step 1 of 2 menu trigger prompt and cancel button
+    // Flash Staged: shows step 1 of 2 menu trigger prompt and cancel button;
+    // when controlled pendingCommit is preserved across remount, Verify button stays visible
     const stagedHtml = render(base(unlockInfo({ flashStaged: true })));
     assert.ok(stagedHtml.includes('id="flashCommitAlert"'));
     assert.ok(stagedHtml.includes('id="btnCancelFlash"'));
+    const controlledStagedHtml = renderToStaticMarkup(React.createElement(OpenGate, {
+      mobile: true,
+      deviceState: { connected: true, deviceSessionKey: 'usb:1:cam', unlock: unlockInfo({ flashStaged: true }) },
+      pendingCommit: { action: 'install', cinema: true, sessionKey: 'usb:1:cam' },
+      onPendingCommitChange() {},
+    }));
+    assert.ok(controlledStagedHtml.includes('id="btnVerifyFlash"'));
+    assert.ok(controlledStagedHtml.includes('id="btnCancelFlash"'));
 
     // Unsupported firmware
     const unsupportedHtml = render(base({ supported: false, unlocked: false, error: '固件特征不匹配' }));

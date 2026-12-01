@@ -57,6 +57,7 @@ public final class CameraActivity extends Activity {
 
     private volatile String pendingExportRequestId;
     private volatile String pendingExportJson;
+    private volatile String stagedFlashDeviceKey = null;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -69,10 +70,12 @@ public final class CameraActivity extends Activity {
                 emitUsbChanged("permission");
             } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
                 if (device != null && device.getVendorId() == LumixProtocol.VID) {
+                    stagedFlashDeviceKey = null;
                     emitUsbChanged("attached");
                 }
             } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
                 if (device != null && device.getVendorId() == LumixProtocol.VID) {
+                    stagedFlashDeviceKey = null;
                     emitUsbChanged("detached");
                 }
             }
@@ -128,6 +131,7 @@ public final class CameraActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (intent != null && UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) {
+            stagedFlashDeviceKey = null;
             emitUsbChanged("attached");
         }
     }
@@ -211,9 +215,11 @@ public final class CameraActivity extends Activity {
                         JSONObject args = parsePayload(payloadJson);
                         if (args.has("enabled")) {
                             mockMode = args.getBoolean("enabled");
+                            stagedFlashDeviceKey = null;
                         }
                         if (args.optBoolean("reset", false)) {
                             mockCamera.reset();
+                            stagedFlashDeviceKey = null;
                         }
                         if (args.has("bodyVersion")) {
                             mockCamera.setBodyVersion(args.getInt("bodyVersion"));
@@ -514,9 +520,19 @@ public final class CameraActivity extends Activity {
         }
     }
 
+    private static String usbDeviceKey(UsbDevice dev) {
+        return dev == null ? null : ("usb:" + dev.getDeviceId() + ":" + dev.getDeviceName());
+    }
+
+    private String resolveCurrentDeviceKey() throws Exception {
+        if (mockMode) return "mock";
+        return usbDeviceKey(findPanasonicServiceDevice());
+    }
+
     private JSONObject rpcStatus(boolean requestPermission) throws Exception {
         if (mockMode) {
             JSONObject inspected = LumixProtocol.inspectServiceDevice(mockCamera);
+            inspected.put("deviceSessionKey", "mock");
             return attachLocalCaches(inspected, true);
         }
 
@@ -533,6 +549,7 @@ public final class CameraActivity extends Activity {
             }
             try (UsbServiceTransport transport = UsbServiceTransport.open(usb, serviceDev)) {
                 JSONObject inspected = LumixProtocol.inspectServiceDevice(transport);
+                inspected.put("deviceSessionKey", usbDeviceKey(serviceDev));
                 return attachLocalCaches(inspected, false);
             }
         }
@@ -827,23 +844,41 @@ public final class CameraActivity extends Activity {
     }
 
     private JSONObject rpcStageFlashUnlock(String action, boolean cinema) throws Exception {
-        return withServiceTransport(true, transport -> LumixProtocol.stageFlashUnlock(transport, action, cinema, (done, total) -> {
-            try {
-                JSONObject p = new JSONObject();
-                p.put("phase", "flash-stage");
-                p.put("done", done);
-                p.put("total", total);
-                emitProgress(p);
-            } catch (Exception ignored) {}
-        }));
+        if (!"install".equals(action) && !"uninstall".equals(action)) {
+            throw new IllegalArgumentException("action must be install or uninstall");
+        }
+        return withServiceTransport(true, transport -> {
+            String key = resolveCurrentDeviceKey();
+            JSONObject res = LumixProtocol.stageFlashUnlock(transport, action, cinema, (done, total) -> {
+                try {
+                    JSONObject p = new JSONObject();
+                    p.put("phase", "flash-stage");
+                    p.put("done", done);
+                    p.put("total", total);
+                    emitProgress(p);
+                } catch (Exception ignored) {}
+            });
+            if (res.optBoolean("ok") && res.optBoolean("staged")) {
+                stagedFlashDeviceKey = key;
+            }
+            return res;
+        });
     }
 
     private JSONObject rpcVerifyFlashUnlock(String action, boolean cinema) throws Exception {
+        if (!"install".equals(action) && !"uninstall".equals(action)) {
+            throw new IllegalArgumentException("action must be install or uninstall");
+        }
         return withServiceTransport(true, transport -> {
+            String key = resolveCurrentDeviceKey();
+            String expectedKey = stagedFlashDeviceKey;
+            if (expectedKey == null || key == null || !expectedKey.equals(key)) {
+                throw new Exception("当前连接的相机与执行 Flash 暂存的设备不一致（或已重新插拔），已拒绝执行校验。请先刷新设备状态。");
+            }
             if (mockMode) {
                 mockCamera.simulateFlashMenuTrigger();
             }
-            return LumixProtocol.verifyFlashUnlock(transport, action, cinema, (done, total) -> {
+            JSONObject res = LumixProtocol.verifyFlashUnlock(transport, action, cinema, (done, total) -> {
                 try {
                     JSONObject p = new JSONObject();
                     p.put("phase", "flash-verify");
@@ -852,11 +887,26 @@ public final class CameraActivity extends Activity {
                     emitProgress(p);
                 } catch (Exception ignored) {}
             });
+            if (res.optBoolean("ok") && res.optBoolean("verified")) {
+                stagedFlashDeviceKey = null;
+            }
+            return res;
         });
     }
 
     private JSONObject rpcCancelFlashUnlock() throws Exception {
-        return withServiceTransport(true, LumixProtocol::cancelFlashUnlock);
+        return withServiceTransport(true, transport -> {
+            String key = resolveCurrentDeviceKey();
+            String expectedKey = stagedFlashDeviceKey;
+            if (expectedKey != null && (key == null || !expectedKey.equals(key))) {
+                throw new Exception("当前连接的相机与执行 Flash 暂存的设备不一致，已拒绝跨设备取消。");
+            }
+            JSONObject res = LumixProtocol.cancelFlashUnlock(transport);
+            if (res.optBoolean("ok")) {
+                stagedFlashDeviceKey = null;
+            }
+            return res;
+        });
     }
 
     private JSONObject loadLutPayloadsJson() throws Exception {

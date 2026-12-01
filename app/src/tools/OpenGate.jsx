@@ -24,6 +24,8 @@ export default function OpenGate({
   deviceState = null,
   busy = false,
   progress = null,
+  pendingCommit: controlledPendingCommit = undefined,
+  onPendingCommitChange = null,
   onOpenConnect = null,
   onSetUnlock = null,
   onStageFlash = null,
@@ -34,6 +36,7 @@ export default function OpenGate({
   const camera = (mobile ? deviceState : device?.device) || {};
   const unlock = camera.unlock || null;
   const connected = !!camera.connected && !camera.error;
+  const deviceSessionKey = camera.deviceSessionKey || (camera.mock ? 'mock' : null);
   const supported = !!unlock?.supported;
   const ramUnlocked = !!(unlock?.ramUnlocked ?? (unlock?.unlocked && !unlock?.permanentInstalled));
   const permanentInstalled = !!unlock?.permanentInstalled;
@@ -54,7 +57,13 @@ export default function OpenGate({
   const [flashModal, setFlashModal] = useState(null); // null | { action: 'install' | 'uninstall', cinema: boolean }
   const [restoreModal, setRestoreModal] = useState(false);
   const [ackFlashModal, setAckFlashModal] = useState(false);
-  const [pendingCommit, setPendingCommit] = useState(null);
+  const [localPendingCommit, setLocalPendingCommit] = useState(null);
+  const isControlledCommit = typeof onPendingCommitChange === 'function';
+  const pendingCommit = isControlledCommit ? (controlledPendingCommit || null) : localPendingCommit;
+  const setPendingCommit = next => {
+    if (isControlledCommit) onPendingCommitChange(next);
+    else setLocalPendingCommit(next);
+  };
   const [freshFlashResult, setFreshFlashResult] = useState(null);
   const [editingMode, setEditingMode] = useState(false);
   const [localAction, setLocalAction] = useState('');
@@ -64,9 +73,17 @@ export default function OpenGate({
     if (connected) return;
     setFlashModal(null);
     setRestoreModal(false);
-    setPendingCommit(null);
+    if (!isControlledCommit) setLocalPendingCommit(null);
     setEditingMode(false);
-  }, [connected]);
+  }, [connected, isControlledCommit]);
+
+  useEffect(() => {
+    if (!pendingCommit?.sessionKey || !deviceSessionKey) return;
+    if (pendingCommit.sessionKey !== deviceSessionKey) {
+      if (isControlledCommit) onPendingCommitChange(null);
+      else setLocalPendingCommit(null);
+    }
+  }, [deviceSessionKey, pendingCommit, isControlledCommit, onPendingCommitChange]);
 
   const working = !!localAction || externalBusy;
   const disabled = locked || working;
@@ -144,7 +161,7 @@ export default function OpenGate({
       if (!result?.ok) {
         setError(result?.error || '暂存 Flash 镜像失败，请检查连接后重试。');
       } else {
-        setPendingCommit({ action, cinema });
+        setPendingCommit({ action, cinema, sessionKey: deviceSessionKey });
       }
     } catch (err) {
       setError(err.message || String(err));

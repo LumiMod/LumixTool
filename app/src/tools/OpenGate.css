@@ -7,6 +7,7 @@
   --og-accent: var(--accent, var(--blue, #005fb8));
   --og-accent-soft: var(--tint, var(--blue-soft, #eaf3fc));
   --og-on-button: #ffffff;
+  --og-on-danger: #ffffff;
   --og-success: #187044;
   --og-success-soft: #edf7f1;
   --og-warning: #8a520d;
@@ -130,7 +131,7 @@
 .og-studio .og-btn.is-danger, .og-dialog .og-btn.is-danger {
   background: var(--og-danger);
   border-color: transparent;
-  color: #ffffff;
+  color: var(--og-on-danger);
 }
 .og-studio .og-btn.is-danger-subtle {
   background: var(--og-danger-soft);
@@ -589,6 +590,7 @@
 @media (prefers-color-scheme: dark) {
   .app-shell .og-studio, body:has(.app-shell) .og-dialog {
     --og-on-button: #132537;
+    --og-on-danger: #132537;
     --og-success: #87e0a8;
     --og-success-soft: #20372a;
     --og-warning: #ffcd80;

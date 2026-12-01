@@ -75,12 +75,13 @@ function parseResult({ code, stdout, stderr }) {
 }
 
 class Runtime {
-  constructor({ configPath, legacyConfigPath, scriptPath, bundledPython = null, mock = false, onProgress = () => {}, platform = process.platform }) {
-    Object.assign(this, { configPath, legacyConfigPath, scriptPath, bundledPython, mock, onProgress, platform });
+  constructor({ configPath, legacyConfigPath, scriptPath, bundledPython = null, mock = false, autoTriggerFlash = false, onProgress = () => {}, platform = process.platform }) {
+    Object.assign(this, { configPath, legacyConfigPath, scriptPath, bundledPython, mock, autoTriggerFlash: Boolean(autoTriggerFlash), onProgress, platform });
     this.python = null;
     this.mockState = {
       scenario: 'connected', failNext: false, custom: false,
       unlock: false, cinema: false, pb2State: 'stock', flashStaged: false,
+      stagedFlash: null, flashTriggered: false,
       lut: { enabled: false, mode: 'stock', playbackFix: false },
       updateBypass: false,
       driverScenario: 'ok', driverResult: 'success',
@@ -420,6 +421,12 @@ class Runtime {
     finally { this.progressPhase = null; }
   }
 
+  simulateFlashMenuTrigger() {
+    if (!this.mock || !this.mockState.flashStaged || !this.mockState.stagedFlash) return false;
+    this.mockState.flashTriggered = true;
+    return true;
+  }
+
   async stageFlashUnlock({ action, cinema = false } = {}) {
     if (action !== 'install' && action !== 'uninstall') {
       return { ok: false, error: 'Flash 持久化操作参数无效。' };
@@ -435,6 +442,9 @@ class Runtime {
       if (this.mockState.pb2State === 'unknown') {
         return { ok: false, error: '检测到非标准 postboot2 内存内容，已拒绝写入 Flash。' };
       }
+      if (this.mockState.flashTriggered) {
+        return { ok: false, error: '检测到尚未校验的已触发 Flash 提交，请先执行校验后再重新暂存。' };
+      }
       this.progressPhase = 'flash-stage';
       try {
         for (let step = 1; step <= 16; step++) {
@@ -442,6 +452,8 @@ class Runtime {
           this.emitProgress({ done: step, total: 16 });
         }
         this.mockState.flashStaged = true;
+        this.mockState.stagedFlash = { action, cinema: wantCinema };
+        this.mockState.flashTriggered = false;
         return { ok: true, staged: true, action, cinemaMode: wantCinema, pb2StateBefore: this.mockState.pb2State };
       } finally { this.progressPhase = null; }
     }
@@ -463,6 +475,28 @@ class Runtime {
       if (!['connected', 'region-not-free'].includes(this.mockState.scenario)) {
         return { ok: false, error: '模拟设备未就绪，请先连接相机。' };
       }
+      const staged = this.mockState.stagedFlash;
+      if (!this.mockState.flashStaged || !staged) {
+        return {
+          ok: false,
+          notTriggered: true,
+          error: '尚未检测到已暂存的 Flash 任务，请先执行暂存后再校验。',
+        };
+      }
+      if (staged.action !== action || staged.cinema !== wantCinema) {
+        return { ok: false, error: 'Flash 校验参数与暂存镜像不匹配。' };
+      }
+      if (!this.mockState.flashTriggered) {
+        if (this.autoTriggerFlash) {
+          this.mockState.flashTriggered = true;
+        } else {
+          return {
+            ok: false,
+            notTriggered: true,
+            error: '尚未检测到相机菜单触发：请保持 USB 连接，在相机上打开 MENU → 视频 → 录制质量，看到列表后再点击「完成校验」。',
+          };
+        }
+      }
       this.progressPhase = 'flash-verify';
       try {
         for (let step = 1; step <= 3; step++) {
@@ -470,6 +504,8 @@ class Runtime {
           this.emitProgress({ done: step, total: 3 });
         }
         this.mockState.flashStaged = false;
+        this.mockState.stagedFlash = null;
+        this.mockState.flashTriggered = false;
         this.mockState.pb2State = action === 'install'
           ? (wantCinema ? 'installed_cinema' : 'installed_standard')
           : 'stock';
@@ -490,8 +526,18 @@ class Runtime {
 
   async cancelFlashUnlock() {
     if (this.mock) {
+      if (this.mockState.flashTriggered) {
+        return {
+          ok: false,
+          alreadyTriggered: true,
+          error: '相机已通过菜单触发 Flash 写入，无法取消。请点击「完成校验」核对结果。',
+        };
+      }
+      const hadStaged = !!this.mockState.flashStaged;
       this.mockState.flashStaged = false;
-      return { ok: true, cancelled: true };
+      this.mockState.stagedFlash = null;
+      this.mockState.flashTriggered = false;
+      return hadStaged ? { ok: true, cancelled: true } : { ok: true, cancelled: false, alreadyClean: true };
     }
     if (this.platform !== 'win32') return { ok: false, error: '实机操作需要 Windows WinUSB 环境。' };
     this.progressPhase = 'flash-cancel';

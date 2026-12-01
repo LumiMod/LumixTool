@@ -225,6 +225,80 @@ public class LumixProtocolTest {
         } catch (LumixProtocol.UnsupportedFirmwareException expected) {
             assertEquals(0x4628, cam.readHalf(0x868261B6L));
         }
+
+        // Half-restored NTSC WL pointer must report partial instead of ramUnlocked=true
+        cam.reset();
+        LumixProtocol.applyUnlock(cam, true, false, null);
+        cam.writeHalf(0x86462C34L, 0x5E30);
+        JSONObject partialInfo = LumixProtocol.inspectUnlock(cam);
+        assertTrue(partialInfo.getBoolean("supported"));
+        assertFalse(partialInfo.getBoolean("ramUnlocked"));
+        assertTrue(partialInfo.getBoolean("partial"));
+
+        // MockCameraTransport writeHalf in PB2 range must be visible to both readHalf and readBlock
+        cam.reset();
+        cam.writeHalf(LumixProtocol.PB2_RAM_BASE, 0xBEEF);
+        assertEquals(0xBEEF, cam.readHalf(LumixProtocol.PB2_RAM_BASE));
+        byte[] pb2Blk = cam.readBlock(LumixProtocol.PB2_RAM_BASE);
+        assertEquals((byte) 0xEF, pb2Blk[0]);
+        assertEquals((byte) 0xBE, pb2Blk[1]);
+
+        // Cancel when clean writes nothing and reports alreadyClean=true
+        cam.reset();
+        JSONObject cleanCancel = LumixProtocol.cancelFlashUnlock(cam);
+        assertTrue(cleanCancel.getBoolean("ok"));
+        assertFalse(cleanCancel.getBoolean("cancelled"));
+        assertTrue(cleanCancel.getBoolean("alreadyClean"));
+
+        // Cancel after camera menu trigger preserves status/readback and refuses false "not written"
+        cam.reset();
+        LumixProtocol.stageFlashUnlock(cam, "install", false, null);
+        cam.simulateFlashMenuTrigger();
+        JSONObject postTriggerCancel = LumixProtocol.cancelFlashUnlock(cam);
+        assertFalse(postTriggerCancel.getBoolean("ok"));
+        assertTrue(postTriggerCancel.getBoolean("alreadyTriggered"));
+        assertEquals(LumixProtocol.FLASH_HOOK_STOCK[0], cam.readHalf(LumixProtocol.FLASH_HOOK_ADDR));
+        // Subsequent verify still succeeds because FLASH_STATUS_ADDR and FLASH_RB_RAM were preserved
+        JSONObject retryVerified = LumixProtocol.verifyFlashUnlock(cam, "install", false, null);
+        assertTrue(retryVerified.getBoolean("ok"));
+        assertTrue(retryVerified.getBoolean("verified"));
+
+        // Transient readback failure during verify preserves commit record for retry, and
+        // PB2 read failure during inspectUnlock still keeps RAM supported=true
+        cam.reset();
+        LumixProtocol.stageFlashUnlock(cam, "install", false, null);
+        cam.simulateFlashMenuTrigger();
+        final boolean[] failRbOnce = {true};
+        final boolean[] failPb2 = {false};
+        LumixProtocol.Transport flaky = new LumixProtocol.Transport() {
+            @Override public int readHalf(long addr) throws Exception { return cam.readHalf(addr); }
+            @Override public void writeHalf(long addr, int value) throws Exception { cam.writeHalf(addr, value); }
+            @Override public byte[] readBlock(long alignedAddr) throws Exception {
+                if (failRbOnce[0] && alignedAddr == LumixProtocol.FLASH_RB_RAM) {
+                    failRbOnce[0] = false;
+                    throw new Exception("transient usb readback glitch");
+                }
+                if (failPb2[0] && alignedAddr == LumixProtocol.PB2_RAM_BASE) {
+                    throw new Exception("pb2 read error");
+                }
+                return cam.readBlock(alignedAddr);
+            }
+        };
+        try {
+            LumixProtocol.verifyFlashUnlock(flaky, "install", false, null);
+            fail("Expected first verify to fail on transient readback error");
+        } catch (Exception expected) {
+            assertTrue(expected.getMessage().contains("transient usb readback glitch"));
+        }
+        JSONObject secondVerify = LumixProtocol.verifyFlashUnlock(flaky, "install", false, null);
+        assertTrue(secondVerify.getBoolean("ok"));
+        assertTrue(secondVerify.getBoolean("verified"));
+
+        failPb2[0] = true;
+        JSONObject pb2FailedInspect = LumixProtocol.inspectUnlock(flaky);
+        assertTrue(pb2FailedInspect.getBoolean("supported"));
+        assertFalse(pb2FailedInspect.getBoolean("pb2Supported"));
+        assertTrue(pb2FailedInspect.getString("pb2Error").contains("pb2 read error"));
     }
 
     @Test
