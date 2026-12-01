@@ -22,9 +22,13 @@ html, body {
 .mobile-shell {
   width: min(100%, 560px);
   margin: 0 auto;
+  box-sizing: border-box;
   color: var(--ink);
   font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
   -webkit-tap-highlight-color: transparent;
+}
+.mobile-shell *, .mobile-shell *::before, .mobile-shell *::after {
+  box-sizing: border-box;
 }
 
 .mobile-shell button, .file-btn {
@@ -177,6 +181,7 @@ html, body {
 /* Home Layout */
 .home-grid, .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -274,6 +279,7 @@ html, body {
 }
 
 .menu-card {
+  min-width: 0;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 18px;
@@ -347,6 +353,8 @@ html, body {
 
 /* Shared Cards & Buttons */
 .white-card {
+  min-width: 0;
+  max-width: 100%;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 18px;
@@ -357,6 +365,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 12px;
 }
@@ -410,9 +419,11 @@ html, body {
 .btn-row {
   display: flex;
   gap: 10px;
+  min-width: 0;
 }
 .btn-row > * {
   flex: 1;
+  min-width: 0;
 }
 
 .file-btn {
@@ -479,6 +490,7 @@ html, body {
 
 .kv-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .kv-list > div {
@@ -486,6 +498,7 @@ html, body {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
+  min-width: 0;
   padding: 6px 0;
   font-size: 14px;
 }
@@ -494,7 +507,7 @@ html, body {
   padding-top: 12px;
 }
 .kv-list span { color: var(--muted); }
-.kv-list strong { color: var(--ink); font-weight: 600; }
+.kv-list strong { color: var(--ink); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
 
 /* Audio Page */
 .wave-wrap {
@@ -510,11 +523,13 @@ html, body {
 .wave-placeholder {
   display: grid;
   place-items: center;
-  height: 84px;
+  min-height: 84px;
+  padding: 10px 12px;
   border-radius: 12px;
   background: var(--fill);
   color: var(--muted);
   font-size: 13px;
+  text-align: center;
 }
 .inline-err {
   margin: 10px 0 0;
@@ -545,12 +560,14 @@ html, body {
 
 .preset-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .preset-card {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   padding: 12px 13px;
   border-radius: 13px;
   border: 1px solid var(--line);
@@ -656,8 +673,10 @@ html, body {
 
 .compact-slots {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   max-height: 300px;
+  overflow-x: hidden;
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -667,6 +686,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   padding: 9px 11px;
   border-radius: 11px;
   border: 1px solid var(--line);
@@ -685,12 +705,14 @@ html, body {
   cursor: pointer;
 }
 .compact-slot__row input {
+  flex: none;
   width: 16px;
   height: 16px;
   accent-color: var(--blue);
   margin: 0;
 }
 .slot-num {
+  flex: none;
   font: 600 12.5px/1 ui-monospace, monospace;
   color: var(--muted);
   min-width: 24px;
@@ -712,8 +734,12 @@ html, body {
 }
 .compact-slot__btns {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 6px;
+}
+.compact-slot__btns:empty {
+  display: none;
 }
 .compact-slot__btns button {
   border: 0;
@@ -726,10 +752,12 @@ html, body {
   display: flex;
   gap: 6px;
   width: 100%;
+  min-width: 0;
   margin-top: 4px;
 }
 .rename-inline input {
   flex: 1;
+  min-width: 0;
   padding: 6px 10px;
   border-radius: 8px;
   border: 1px solid var(--line);
@@ -746,6 +774,7 @@ html, body {
 
 .confirm-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;

@@ -1,6 +1,5 @@
 export const transferCopy = {
   zh: {
-    beta: '机身烧录尚未经过真机验证',
     photos: '仅适用于照片',
     source: '选择 LUT',
     choose: '选择 LUT 文件',
@@ -37,7 +36,6 @@ export const transferCopy = {
     ready: '已选文件',
   },
   en: {
-    beta: 'Camera writing has not been tested on hardware',
     photos: 'Photos only',
     source: 'Choose a LUT',
     choose: 'Choose LUT file',
@@ -74,7 +72,6 @@ export const transferCopy = {
     ready: 'Selected file',
   },
   ja: {
-    beta: 'カメラへの書き込みは実機未検証です',
     photos: '写真のみ対応',
     source: 'LUT を選ぶ',
     choose: 'LUT ファイルを選択',

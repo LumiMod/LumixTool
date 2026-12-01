@@ -132,6 +132,7 @@ test('mobileApi encodes PCM, scans uncached memory, allocates slots, and renders
     assert.match(settingsHtml, /简体中文/);
     assert.match(settingsHtml, /English/);
     assert.match(settingsHtml, /日本語/);
+    assert.doesNotMatch(settingsHtml, /关于 LumixTool<\/div><div class="ant-card-extra"><span[^>]*>v/);
 
     assert.match(homeHtml, /id="headerDevicePill"[\s\S]*id="headerSettingsBtn"/);
 
@@ -155,6 +156,27 @@ test('mobileApi encodes PCM, scans uncached memory, allocates slots, and renders
     assert.match(mobileSettingsHtml, /简体中文/);
     assert.match(mobileSettingsHtml, /English/);
     assert.match(mobileSettingsHtml, /日本語/);
+    assert.match(mobileSettingsHtml, /<strong>关于 LumixTool<\/strong><\/div>/);
+
+    globalThis.history = { state: { tool: 'lut' } };
+    const lutHomeHtml = renderToStaticMarkup(React.createElement(MobileApp));
+    assert.doesNotMatch(lutHomeHtml, /lut-beta/);
+    assert.doesNotMatch(lutHomeHtml, />Beta</);
+    assert.doesNotMatch(lutHomeHtml, /尚未经/);
+
+    globalThis.history = { state: { tool: 'lut', lutView: { page: 'transfer' } } };
+    const lutTransferHtml = renderToStaticMarkup(React.createElement(MobileApp));
+    assert.doesNotMatch(lutTransferHtml, />Beta</);
+    assert.doesNotMatch(lutTransferHtml, /尚未经/);
+    assert.doesNotMatch(lutTransferHtml, /真机验证/);
+
+    globalThis.history = { state: { tool: 'lut', lutView: { page: 'guide', route: 'camera' } } };
+    const lutGuideHtml = renderToStaticMarkup(React.createElement(MobileApp));
+    assert.doesNotMatch(lutGuideHtml, /Beta/);
+    assert.doesNotMatch(lutGuideHtml, /尚未经/);
+    assert.doesNotMatch(lutGuideHtml, /实机验证/);
+
+    globalThis.history = { state: { tool: 'settings' } };
 
     const enHomeHtml = renderToStaticMarkup(React.createElement(MobileApp, { initialLang: 'en' }));
     assert.match(enHomeHtml, /OTA Updates/);

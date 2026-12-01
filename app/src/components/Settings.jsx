@@ -59,7 +59,7 @@ export default function Settings({ device }) {
       </Space>
     </Card>
 
-    <Card title={t('settings.aboutTitle')} extra={<Tag>v{appVersion}</Tag>}>
+    <Card title={t('settings.aboutTitle')}>
       <Descriptions column={1} items={[
         { key: 'version', label: t('settings.versionLabel'), children: `v${appVersion}` },
         { key: 'camera', label: t('settings.supportCamera'), children: t('settings.supportCameraVal') },

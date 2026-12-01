@@ -113,7 +113,7 @@ export default function LutTransfer({ connected, supported, locked, progress, on
   return (
     <div className="lut-transfer">
       <div className="lut-transfer__scope">
-        <span><b>Beta</b>{copy.beta}</span><span><CameraOutlined /> {copy.photos}</span>
+        <span><CameraOutlined /> {copy.photos}</span>
       </div>
       <div className="lut-transfer__body">
         <section className="lut-transfer__source">

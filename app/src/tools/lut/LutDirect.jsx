@@ -201,7 +201,7 @@ export default function LutDirect({
           <div className="lut-entry-art is-transfer" aria-hidden="true">
             <div className="lut-palette"><i /><i /><i /><i /><i /><i /><i /><i /></div>
           </div>
-          <div className="lut-entry-body"><div className="lut-entry-title"><h3>{t('lut.transferTitle')}</h3><span className="lut-beta">Beta</span></div>
+          <div className="lut-entry-body"><div className="lut-entry-title"><h3>{t('lut.transferTitle')}</h3></div>
             <p>{t('lut.transferIntro')}</p><span className="lut-entry-link">{t('lut.pickLut')}<ArrowRightOutlined /></span></div>
         </button>
         <button type="button" id="lut-guide-entry" className="lut-entry" disabled={isBlocked} onClick={e => openGuide('card', e.currentTarget)}>

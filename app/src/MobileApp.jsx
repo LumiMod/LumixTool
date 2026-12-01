@@ -607,7 +607,6 @@ function MobileAppShell() {
           <div className="white-card">
             <div className="card-head">
               <strong>{t('settings.aboutTitle')}</strong>
-              <span className="muted-pill">v{appVersion}</span>
             </div>
             <div className="kv-list">
               <div><span>{t('settings.versionLabel')}</span><strong>v{appVersion}</strong></div>
