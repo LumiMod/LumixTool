@@ -22,7 +22,15 @@ contextBridge.exposeInMainWorld('api', {
   pickCalibrationDir: () => ipcRenderer.invoke('pick-calibration-dir'),
   dumpMemory: options => ipcRenderer.invoke('dump-memory', options),
   dumpCalibration: options => (options === undefined ? ipcRenderer.invoke('dump-calibration') : ipcRenderer.invoke('dump-calibration', options)),
-  setUnlock: enable => ipcRenderer.invoke('set-unlock', enable === true),
+  setUnlock: payload => ipcRenderer.invoke(
+    'set-unlock',
+    payload && typeof payload === 'object'
+      ? { enable: payload.enable === true, cinema: payload.cinema === true }
+      : payload === true,
+  ),
+  stageFlashUnlock: options => ipcRenderer.invoke('flash-stage', options),
+  verifyFlashUnlock: options => ipcRenderer.invoke('flash-verify', options),
+  cancelFlashUnlock: () => ipcRenderer.invoke('flash-cancel'),
   setUpdateBypass: enable => ipcRenderer.invoke('set-update-bypass', enable === true),
   setLut: options => ipcRenderer.invoke('set-lut', options),
   uploadLutSlot: options => ipcRenderer.invoke('upload-lut-slot', options),

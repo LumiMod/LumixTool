@@ -35,8 +35,8 @@ export const tools = [
     id: 'open-gate',
     title: '片门全开',
     icon: <VideoCameraOutlined />,
-    description: '解锁 DC-S5 的 6K 3:2、5.9K 16:9 与不限时录制，或一键恢复原厂默认。',
-    scope: '写入 RAM · DC-S5',
+    description: '解锁 6K/5.9K（置顶保留原厂）、实时 HDMI、不限时录制与 Cinema Mode，支持纯 RAM 或可选 Flash 持久化。',
+    scope: 'RAM / 可选 Flash · DC-S5',
     component: OpenGate,
   },
   {

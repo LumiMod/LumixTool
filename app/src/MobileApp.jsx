@@ -491,9 +491,21 @@ function MobileAppShell() {
           busy={isBusy}
           progress={progress}
           onOpenConnect={() => openTool('camera')}
-          onSetUnlock={enable => runExclusive(
+          onSetUnlock={(enable, cinema = false) => runExclusive(
             t('status.busy'),
-            () => invokeNative('setUnlock', { unlock: enable }),
+            () => invokeNative('setUnlock', { unlock: enable, cinema }),
+          )}
+          onStageFlash={({ action, cinema }) => runExclusive(
+            t('status.busy'),
+            () => invokeNative('stageFlashUnlock', { action, cinema }),
+          )}
+          onVerifyFlash={({ action, cinema }) => runExclusive(
+            t('status.busy'),
+            () => invokeNative('verifyFlashUnlock', { action, cinema }),
+          )}
+          onCancelFlash={() => runExclusive(
+            t('status.busy'),
+            () => invokeNative('cancelFlashUnlock'),
           )}
         />}
 

@@ -340,6 +340,8 @@ public final class CameraActivity extends Activity {
 
             boolean longRunning = "scanMemory".equals(method) || "applySlots".equals(method)
                     || "restoreSlots".equals(method) || "setUnlock".equals(method)
+                    || "stageFlashUnlock".equals(method) || "verifyFlashUnlock".equals(method)
+                    || "cancelFlashUnlock".equals(method)
                     || "setLut".equals(method) || "uploadLutSlot".equals(method);
             if (longRunning) setKeepScreenOn(true);
 
@@ -360,7 +362,16 @@ public final class CameraActivity extends Activity {
                         result = rpcRestoreSlots(args);
                         break;
                     case "setUnlock":
-                        result = rpcSetUnlock(args.getBoolean("unlock"));
+                        result = rpcSetUnlock(args.getBoolean("unlock"), args.optBoolean("cinema", false));
+                        break;
+                    case "stageFlashUnlock":
+                        result = rpcStageFlashUnlock(args.getString("action"), args.optBoolean("cinema", false));
+                        break;
+                    case "verifyFlashUnlock":
+                        result = rpcVerifyFlashUnlock(args.getString("action"), args.optBoolean("cinema", false));
+                        break;
+                    case "cancelFlashUnlock":
+                        result = rpcCancelFlashUnlock();
                         break;
                     case "setLut":
                         result = rpcSetLut(args);
@@ -803,8 +814,8 @@ public final class CameraActivity extends Activity {
         });
     }
 
-    private JSONObject rpcSetUnlock(boolean unlock) throws Exception {
-        return withServiceTransport(true, transport -> LumixProtocol.applyUnlock(transport, unlock, (done, total) -> {
+    private JSONObject rpcSetUnlock(boolean unlock, boolean cinema) throws Exception {
+        return withServiceTransport(true, transport -> LumixProtocol.applyUnlock(transport, unlock, cinema, (done, total) -> {
             try {
                 JSONObject p = new JSONObject();
                 p.put("phase", unlock ? "unlock" : "lock");
@@ -813,6 +824,39 @@ public final class CameraActivity extends Activity {
                 emitProgress(p);
             } catch (Exception ignored) {}
         }));
+    }
+
+    private JSONObject rpcStageFlashUnlock(String action, boolean cinema) throws Exception {
+        return withServiceTransport(true, transport -> LumixProtocol.stageFlashUnlock(transport, action, cinema, (done, total) -> {
+            try {
+                JSONObject p = new JSONObject();
+                p.put("phase", "flash-stage");
+                p.put("done", done);
+                p.put("total", total);
+                emitProgress(p);
+            } catch (Exception ignored) {}
+        }));
+    }
+
+    private JSONObject rpcVerifyFlashUnlock(String action, boolean cinema) throws Exception {
+        return withServiceTransport(true, transport -> {
+            if (mockMode) {
+                mockCamera.simulateFlashMenuTrigger();
+            }
+            return LumixProtocol.verifyFlashUnlock(transport, action, cinema, (done, total) -> {
+                try {
+                    JSONObject p = new JSONObject();
+                    p.put("phase", "flash-verify");
+                    p.put("done", done);
+                    p.put("total", total);
+                    emitProgress(p);
+                } catch (Exception ignored) {}
+            });
+        });
+    }
+
+    private JSONObject rpcCancelFlashUnlock() throws Exception {
+        return withServiceTransport(true, LumixProtocol::cancelFlashUnlock);
     }
 
     private JSONObject loadLutPayloadsJson() throws Exception {

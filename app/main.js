@@ -259,7 +259,15 @@ ipcMain.handle('dump-calibration', async (_event, options = {}) => {
   }
   return deviceOperation('dump-calibration', () => runtime.dumpCalibration({ outDir }));
 });
-ipcMain.handle('set-unlock', (_event, enable) => deviceOperation('set-unlock', () => runtime.setUnlock(enable === true)));
+ipcMain.handle('set-unlock', (_event, payload) => {
+  const normalized = payload && typeof payload === 'object'
+    ? { enable: payload.enable === true, cinema: payload.cinema === true }
+    : payload === true;
+  return deviceOperation('set-unlock', () => runtime.setUnlock(normalized));
+});
+ipcMain.handle('flash-stage', (_event, options) => deviceOperation('flash-stage', () => runtime.stageFlashUnlock(options || {})));
+ipcMain.handle('flash-verify', (_event, options) => deviceOperation('flash-verify', () => runtime.verifyFlashUnlock(options || {})));
+ipcMain.handle('flash-cancel', () => deviceOperation('flash-cancel', () => runtime.cancelFlashUnlock()));
 ipcMain.handle('set-update-bypass', (_event, enable) => deviceOperation('set-update-bypass', () => runtime.setUpdateBypass(enable === true)));
 ipcMain.handle('set-lut', (_event, options) => deviceOperation('set-lut', () => runtime.setLut(options || {})));
 ipcMain.handle('upload-lut-slot', (_event, options) => deviceOperation('upload-lut-slot', () => runtime.uploadLutSlot(options || {})));

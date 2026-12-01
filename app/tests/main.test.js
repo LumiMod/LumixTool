@@ -300,13 +300,25 @@ test('main serializes the open-gate unlock and forwards only booleans', async ()
   assert.equal(calls[1], false);
 });
 
-test('preload exposes the open-gate unlock channel', () => {
+test('preload exposes the open-gate unlock and flash persistence channels', () => {
   let api;
   const calls = [];
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../preload.js'), 'utf8'), { require: () => ({
     contextBridge: { exposeInMainWorld: (_key, value) => { api = value; } },
     ipcRenderer: { invoke: (...args) => { calls.push(args); } }, webUtils: {},
   }) });
-  api.setUnlock(true); api.setUnlock('yes');
-  assert.deepEqual(calls, [['set-unlock', true], ['set-unlock', false]]);
+  api.setUnlock(true);
+  api.setUnlock('yes');
+  api.setUnlock({ enable: true, cinema: true });
+  api.stageFlashUnlock({ action: 'install', cinema: true });
+  api.verifyFlashUnlock({ action: 'install', cinema: true });
+  api.cancelFlashUnlock();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    ['set-unlock', true],
+    ['set-unlock', false],
+    ['set-unlock', { enable: true, cinema: true }],
+    ['flash-stage', { action: 'install', cinema: true }],
+    ['flash-verify', { action: 'install', cinema: true }],
+    ['flash-cancel'],
+  ]);
 });

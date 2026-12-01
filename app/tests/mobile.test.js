@@ -80,11 +80,35 @@ test('mobileApi encodes PCM, scans uncached memory, allocates slots, and renders
       deviceState: {
         connected: true,
         body_version: '0x0290',
-        unlock: { supported: true, unlocked: true, firmware: 'MC801 2.9' },
+        unlock: { supported: true, unlocked: true, ramUnlocked: true, firmware: 'MC801 2.9' },
       },
     }));
-    assert.match(mobileArmedHtml, /已解锁，可直接拔下数据线/);
+    assert.match(mobileArmedHtml, /临时解锁已生效/);
     assert.match(mobileArmedHtml, /恢复原厂默认/);
+
+    const mobileReadyHtml = renderToStaticMarkup(React.createElement(OpenGate, {
+      mobile: true,
+      deviceState: {
+        connected: true,
+        body_version: '0x0290',
+        unlock: { supported: true, unlocked: false, ramUnlocked: false, pb2State: 'stock', pb2Supported: true, firmware: 'MC801 2.9' },
+      },
+    }));
+    assert.match(mobileReadyHtml, /id="modeRamCard"/);
+    assert.match(mobileReadyHtml, /id="modeFlashCard"/);
+    assert.match(mobileReadyHtml, /id="optCinemaMode"/);
+
+    const mobilePermHtml = renderToStaticMarkup(React.createElement(OpenGate, {
+      mobile: true,
+      deviceState: {
+        connected: true,
+        body_version: '0x0290',
+        unlock: { supported: true, unlocked: true, permanentInstalled: true, permanentCinema: true, pb2State: 'installed_cinema', firmware: 'MC801 2.9' },
+      },
+    }));
+    assert.match(mobilePermHtml, /id="btnUninstallFlash"/);
+    assert.match(mobilePermHtml, /id="btnChangePermOptions"/);
+    assert.ok(!mobilePermHtml.includes('id="flashRiskModal"'));
 
     const { default: MobileApp } = await server.ssrLoadModule('/src/MobileApp.jsx');
     const homeHtml = renderToStaticMarkup(React.createElement(MobileApp));

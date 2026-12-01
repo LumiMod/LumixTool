@@ -52,56 +52,200 @@ ORIG_ID1 = bytes.fromhex(
     "010000008031aa06006aaa0680f5bf068066c00680380000b2ac310601000000"
 )
 
-# rileydeacon/s5-unlocker: MC801 firmware 2.9 signature anchors (address, allowed
-# halfword values). A mismatch means this is not the body the patches were
-# measured on, so no write may happen.
+# rileydeacon/s5-unlocker v1.7: 47 static MC801 firmware 2.9 signature anchors
+# (address, allowed halfword values). Any mismatch aborts before any write.
 SIG_CHECKS = (
     (0x866B493A, (0x2801,)),
     (0x866B493E, (0xB2E0,)),
     (0x866B4952, (0x486B,)),
     (0x866B4956, (0xBD10,)),
-    (0x86F15E8C, (0x00CE,)),
-    (0x86F15E98, (0xFFFF,)),
-    (0x87089604, (0x00CE,)),
-    (0x87089634, (0xFFFF,)),
-    (0x08A68C4C, (0x00CE,)),
-    (0x08A6844C, (0x00CE,)),
     (0x868261B4, (0x460D,)),
     (0x868261B6, (0x4628, 0x2000)),
     (0x868261B8, (0xE8BD,)),
+    (0x866ACC9C, (0xD1E7, 0xBF00)),
+    (0x8664425C, (0xD17B, 0xBF00)),
+    (0x86462C34, (0x5E30, 0xD440)),
+    (0x86462C36, (0x06F1, 0x870D)),
+    (0x86462C40, (0x5E9A, 0xD4C0)),
+    (0x86462C42, (0x06F1, 0x870D)),
+    (0x866931B8, (0x8B6C, 0xD200)),
+    (0x866931BA, (0x08A6, 0x870D)),
+    (0x866931D4, (0x8C84, 0xD360)),
+    (0x866931D6, (0x08A6, 0x870D)),
+    (0x86F15E84, (0x00C0,)),
+    (0x86F15E98, (0xFFFF,)),
+    (0x86F15ED2, (0x00C1,)),
+    (0x86F15EDE, (0xFFFF,)),
+    (0x870895E4, (0x00C0,)),
+    (0x87089634, (0xFFFF,)),
+    (0x870896BC, (0x00C1,)),
+    (0x870896EC, (0xFFFF,)),
+    (0x86809784, (0xE92D,)),
+    (0x86809992, (0xB570,)),
+    (0x86860964, (0x2801,)),
+    (0x86860990, (0x2008,)),
+    (0x8640FF76, (0xB5F8,)),
+    (0x86410026, (0xB508,)),
+    (0x877C20BE, (0xF241, 0xF640)),
+    (0x877C20C0, (0x7040, 0x4000)),
+    (0x877C20C4, (0xF640,)),
+    (0x877C20C6, (0x7080, 0x0000)),
+    (0x8656E0F0, (0xF241, 0xF640)),
+    (0x8656E0F2, (0x7040, 0x4000)),
+    (0x8656E0F6, (0xF640,)),
+    (0x8656E0F8, (0x7080, 0x0000)),
+    (0x866DF88A, (0xF241, 0xF640)),
+    (0x866DF88C, (0x7140, 0x4100)),
+    (0x866DF890, (0xF640,)),
+    (0x866DF892, (0x7180, 0x0100)),
+    (0x86A08AF8, (0x1740, 0x0C00)),
+    (0x86A08B24, (0x03E9,)),
+    (0x86A10CC0, (0x0002,)),
+    (0x86A10E40, (0x0002,)),
+)
+HOOK_BOUNDARY_CHECKS = (
+    (0x866930E6, 0xD00A),
+    (0x866930F0, 0x2805),
 )
 
-# rileydeacon/s5-unlocker: 19 volatile RAM halfword patches
-# (address, unlocked value, stock value). All writes are RAM-only and are gone
-# after a battery pull.
+# v1.5 expanded volatile RAM tables: 6K/5.9K at top of MOV, 100% stock modes preserved
+NEW_NTSC_UI = 0x870DD200
+NEW_PAL_UI = 0x870DD360
+NEW_NTSC_WL = 0x870DD440
+NEW_PAL_WL = 0x870DD4C0
+LIVE_UI_BASE = 0x08A6836C
+
+NTSC_UI_STK = (
+    0x0092, 0x8092, 0x0094, 0x8094, 0x0095, 0x8095, 0x0096, 0x8096,
+    0x0097, 0x8097, 0x009B, 0x809B, 0x009F, 0x809F, 0x00A1, 0x80A1,
+    0x00A5, 0x80A5, 0x00A8, 0x80A8, 0x00A7, 0x80A7, 0x00BE, 0x80BE,
+    0x00C0, 0x80C0, 0x00CC, 0x80CC, 0x00CE, 0x80CE, 0x00D1, 0x80D1,
+    0x00D2, 0x80D2,
+)
+NTSC_UI_NEW = (0x00ED, 0x80ED, 0x00F4, 0x80F4, 0x00F1, 0x80F1) + NTSC_UI_STK
+
+PAL_UI_STK = (
+    0x0093, 0x8093, 0x00FE, 0x80FE, 0x00FF, 0x80FF, 0x009C, 0x809C,
+    0x00A0, 0x80A0, 0x00A2, 0x80A2, 0x00A6, 0x80A6, 0x00BF, 0x80BF,
+    0x00C1, 0x80C1, 0x00CD, 0x80CD, 0x00CF, 0x80CF,
+)
+PAL_UI_NEW = (0x00F3, 0x80F3) + PAL_UI_STK
+
+NTSC_WL_NEW = (
+    0x00ED, 0x80ED, 0x00F4, 0x80F4, 0x00F1, 0x80F1,
+    0x0021, 0x8021, 0x0023, 0x8023, 0x0026, 0x8026, 0x001C, 0x801C,
+    0x001F, 0x801F, 0x00F9, 0x80F9, 0x00FB, 0x80FB, 0x00FD, 0x80FD,
+    0x008B, 0x808B, 0x0092, 0x8092, 0x0094, 0x8094, 0x0095, 0x8095,
+    0x0096, 0x8096, 0x0097, 0x8097, 0x009F, 0x809F, 0x00A5, 0x80A5,
+    0x00A7, 0x80A7, 0x009B, 0x809B, 0x00A1, 0x80A1, 0x00A8, 0x80A8,
+    0x00BE, 0x80BE, 0x00C0, 0x80C0, 0x00CC, 0x80CC, 0x00CE, 0x80CE,
+    0x00D1, 0x80D1, 0x00D2, 0x80D2,
+)
+PAL_WL_NEW = (
+    0x00F3, 0x80F3,
+    0x0022, 0x8022, 0x0024, 0x8024, 0x001D, 0x801D, 0x00FA, 0x80FA,
+    0x00FC, 0x80FC, 0x008C, 0x808C, 0x0093, 0x8093, 0x00FF, 0x80FF,
+    0x00FE, 0x80FE, 0x00A0, 0x80A0, 0x00A6, 0x80A6, 0x009C, 0x809C,
+    0x00A2, 0x80A2, 0x00BF, 0x80BF, 0x00C1, 0x80C1, 0x00CD, 0x80CD,
+    0x00CF, 0x80CF,
+)
+
+# rileydeacon/s5-unlocker v1.5: 11 core control halfwords
+# (address, unlocked value, stock value): 4 table pointers + unlimited rec + 2 HDMI live fixes
 UNLOCK_PATCHES = (
-    # 1) NTSC validator whitelist (0x86F15E30 tail)
-    (0x86F15E90, 0x00F1, 0x00D1),
-    (0x86F15E92, 0x80F1, 0x80D1),
-    (0x86F15E94, 0x00ED, 0x00D2),
-    (0x86F15E96, 0x80ED, 0x80D2),
-    # 2) master ROM-in-RAM MOV template (0x87089524 tail, survives soft power-off)
-    (0x87089614, 0x00F1, 0x00D1),
-    (0x8708961C, 0x80F1, 0x80D1),
-    (0x87089624, 0x00ED, 0x00D2),
-    (0x8708962C, 0x80ED, 0x80D2),
-    # 3) active NTSC MOV source template (0x08A68B6C tail)
-    (0x08A68C5C, 0x00F1, 0x00D1),
-    (0x08A68C64, 0x80F1, 0x80D1),
-    (0x08A68C6C, 0x00ED, 0x00D2),
-    (0x08A68C74, 0x80ED, 0x80D2),
-    # 4) live UI menu table (0x08A6836C tail, visibility=0x0104)
-    (0x08A6845C, 0x00F1, 0x00D1),
-    (0x08A6845E, 0x0104, 0x0104),
-    (0x08A68464, 0x80F1, 0x80D1),
-    (0x08A6846C, 0x00ED, 0x00D2),
-    (0x08A6846E, 0x0104, 0x0104),
-    (0x08A68474, 0x80ED, 0x80D2),
-    # 5) unlimited recording in every limited mode (0x86826102 returns 0)
-    (0x868261B6, 0x2000, 0x4628),
+    (0x86462C34, 0xD440, 0x5E30),  # ptr_ntsc_wl_lo
+    (0x86462C36, 0x870D, 0x06F1),  # ptr_ntsc_wl_hi
+    (0x86462C40, 0xD4C0, 0x5E9A),  # ptr_pal_wl_lo
+    (0x86462C42, 0x870D, 0x06F1),  # ptr_pal_wl_hi
+    (0x866931B8, 0xD200, 0x8B6C),  # ptr_ntsc_ui_lo
+    (0x866931BA, 0x870D, 0x08A6),  # ptr_ntsc_ui_hi
+    (0x866931D4, 0xD360, 0x8C84),  # ptr_pal_ui_lo
+    (0x866931D6, 0x870D, 0x08A6),  # ptr_pal_ui_hi
+    (0x868261B6, 0x2000, 0x4628),  # unlimited_all
+    (0x866ACC9C, 0xBF00, 0xD1E7),  # hdmi_live_6k_1
+    (0x8664425C, 0xBF00, 0xD17B),  # hdmi_live_6k_2
+)
+
+# rileydeacon/s5-unlocker v1.7: Cinema Mode (12 halfwords: John Druzbik — Zero V-Log NR & Sharpening)
+# 11 halfwords zero V-Log sharpening & 2D/RAW NR at slider 0 (+0.5..+10 stays stock);
+# 1 halfword (0x86514FBC) bypasses hardware 3D temporal NR globally.
+CINEMA_PATCHES = (
+    (0x86514FBC, 0xE006, 0xD006),  # yctdnr_hw_bypass
+    (0x8652DA84, 0x200B, 0x201D),  # vlog_main_yc_sharp
+    (0x867CD284, 0x200B, 0x201E),  # vlog_sec_edge_sharp
+    (0x865256B4, 0x2301, 0x4879),  # vlog_nr_55c6_0
+    (0x865256B6, 0xE7F9, 0xF24D),  # vlog_nr_55c6_1
+    (0x865256B8, 0xBF00, 0x433C),  # vlog_nr_55c6_2
+    (0x867C936A, 0x2001, 0x488B),  # vlog_nr_9332_0
+    (0x867C936C, 0xE0B5, 0xF64D),  # vlog_nr_9332_1
+    (0x867C936E, 0xBF00, 0x734E),  # vlog_nr_9332_2
+    (0x86524AA8, 0x2001, 0x4891),  # vlog_nr_4572_0
+    (0x86524AAA, 0xE006, 0xF64E),  # vlog_nr_4572_1
+    (0x86524AAC, 0xBF00, 0x61F4),  # vlog_nr_4572_2
 )
 
 CAP_WORD_ADDR = 0x868261B6
+
+# rileydeacon/s5-unlocker v1.6/v1.7: Opt-in postboot2 Flash persistence (2 KiB loader)
+FLASH_SRC_RAM = 0x870F0000
+FLASH_RB_RAM = 0x870F2000
+PB2_RAM_BASE = 0x876E7000
+PB2_SIZE = 0x20000
+STOCK_PB2_SHA256 = "76a627dc813626668f242f3da0001e9c7df6cb6983a68093951b42d4b8a81284"
+FLASH_LOADER_ADDR = 0x870DD000
+FLASH_STATUS_ADDR = 0x870DD100
+FLASH_HOOK_ADDR = 0x866930EA
+FLASH_HOOK_STOCK = (0xF021, 0xFBF6)
+FLASH_HOOK_PATCH = (0xF249, 0xDF89)
+FLASH_HOOK_REGION_ADDR = 0x866930E8
+FLASH_HOOK_REGION_STOCK = (0x2000, 0xF021, 0xFBF6, 0xB188)
+FLASH_HOOK_REGION_TRAMP = (0xF8DF, 0xF000, 0x7029, 0x076E)
+FLASH_STUB = (
+    0xB57F, 0x4C0F, 0x6820, 0xB9B0, 0x2001, 0x6020, 0xF732, 0xD7B3,
+    0x480C, 0x490D, 0x4A0D, 0xF72C, 0xDBB5, 0x6060, 0x480A, 0x490C,
+    0x4A0A, 0xF72C, 0xDCB6, 0x60A0, 0xF732, 0xD7A5, 0x4D09, 0x6828,
+    0x60E0, 0x68E8, 0x6120, 0xE8BD, 0x407F, 0xF5D7, 0x9C4E, 0xBF00,
+    0xD100, 0x870D, 0x0000, 0x070F, 0x0000, 0x4048, 0x0800, 0x0000,
+    0x2000, 0x070F, 0x2000, 0x870F,
+)
+OPTB_B64 = (
+    "TE9BRABwPAsAcDwL6DBpBvAwaQYgcG4HKHBuB//////f+ADwKXBuB/C0JkgmSSdKAWBCYDCkIGgA"
+    "KAjQA2hhaItCAtCiaJNCKdEMNPPnN6QgaAAoCNADiGFoi0IC0KJok0Ic0Qw08+cZSBpJGkoDaAtg"
+    "BDAEMQQ6+dEfpCBoACgD0KJoAmAMNPjnKKQgaAAoA9CiaAKADDT45wAlAOAPTQ9MASAgYGVgDkuY"
+    "Rw5LmEfwvAAgDUuYRwAoAdEMSxhHDEsYR+gwaYYAICHw9vuIsQBybocA0g2HEAMAAAAW1brgd26H"
+    "d/9ABicAQQbbSGsGFTFpBvEwaQY0LEaGMF7xBkDUDYdALEaGml7xBsDUDYe4MWmGbIumCADSDYfU"
+    "MWmGhIymCGDTDYcAAAAAtmGChihGAAAAIAAAnMxqhufRAAAAvwAAXEJkhnvRAAAAvwAAAAAAAP//"
+    "////////////////////////////////////////////////////////////////////////////"
+    "////////////////////////////////////////////////////////////////////////////"
+    "///////////////////////////////////////////////////////////////////////////t"
+    "AAEBAAAAAO2AAQEAAAAA9AABAQAAAAD0gAEBAAAAAPEAAQEAAAAA8YABAQAAAACSAAEBAAAAAJKA"
+    "AQEAAAAAlAABAQAAAACUgAEBAAAAAJUAAQEAAAAAlYABAQAAAACWAAEBAAAAAJaAAQEAAAAAlwAB"
+    "AQAAAACXgAEBAAAAAJsAAQEAAAAAm4ABAQAAAACfAAEBAAAAAJ+AAQEAAAAAoQABAQAAAAChgAEB"
+    "AAAAAKUAAQEAAAAApYABAQAAAACoAAEBAAAAAKiAAQEAAAAApwABAQAAAACngAEBAAAAAL4AAQEA"
+    "AAAAvoABAQAAAADAAAEBAAAAAMCAAQEAAAAAzAABAQAAAADMgAEBAAAAAM4AAQEAAAAAzoABAQAA"
+    "AADRAAEBAAAAANGAAQEAAAAA0gABAQAAAADSgAEBAAAAAP//AAAAAAAA////////////////////"
+    "////////////8wABAQAAAADzgAEBAAAAAJMAAQEAAAAAk4ABAQAAAAD+AAEBAAAAAP6AAQEAAAAA"
+    "/wABAQAAAAD/gAEBAAAAAJwAAQEAAAAAnIABAQAAAACgAAEBAAAAAKCAAQEAAAAAogABAQAAAACi"
+    "gAEBAAAAAKYAAQEAAAAApoABAQAAAAC/AAEBAAAAAL+AAQEAAAAAwQABAQAAAADBgAEBAAAAAM0A"
+    "AQEAAAAAzYABAQAAAADPAAEBAAAAAM+AAQEAAAAA//8AAAAAAAD/////////////////////////"
+    "///////tAO2A9AD0gPEA8YAhACGAIwAjgCYAJoAcAByAHwAfgPkA+YD7APuA/QD9gIsAi4CSAJKA"
+    "lACUgJUAlYCWAJaAlwCXgJ8An4ClAKWApwCngJsAm4ChAKGAqACogL4AvoDAAMCAzADMgM4AzoDR"
+    "ANGA0gDSgP////////////////MA84AiACKAJAAkgB0AHYD6APqA/AD8gIwAjICTAJOA/wD/gP4A"
+    "/oCgAKCApgCmgJwAnICiAKKAvwC/gMEAwYDNAM2AzwDPgP//////////////////////////////"
+    "////////////////////////////////////////////////////////////////////////////"
+    "////////////////////////////////////////////////////////////////////////////"
+    "////////////////////////////////////////////////////////////////////////////"
+    "////////////////////////////////////////////////////////////////////////////"
+    "////////////////////////////////////////////////////////////////////////////"
+    "////////////////////////////////////////////////////////////////////////////"
+    "////////////////////////////////////////////////////////////////////////////"
+    "////////////////////////////////////////////////////////////////////////////"
+    "////////////////////////////////////////////////////////////////////////////"
+    "////////////////////////////////////////////////////////////////////////////"
+    "////////////////////////////////////////////////////////////////////////////"
+    "////////////////////////////////////////////////////////////////////////////"
+    "////////////////////////////AQAAAAAAAAAAAAAAAAAAAP////////////////////8="
+)
 
 # Real-Time JPEG Direct-Output 3D LUT (RAM-only, MC801 FW 2.9 verified)
 LUT_PAYLOADS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lut_payloads.json")
@@ -297,68 +441,437 @@ def write_byte(svc, addr, value):
                            % (aligned, got, new_val))
 
 
+def build_postboot2_image(include_cinema=False):
+    img = bytearray(base64.b64decode(OPTB_B64))
+    if len(img) != 2048:
+        raise RuntimeError("unexpected postboot2 base image size")
+    if not include_cinema:
+        return bytes(img)
+    if struct.unpack_from("<I", img, 0x150)[0] != 0:
+        raise RuntimeError("unexpected postboot2 table terminator")
+    off = 0x150
+    for addr, unl, stk in CINEMA_PATCHES:
+        struct.pack_into("<III", img, off, addr & 0xFFFFFFFF, stk & 0xFFFFFFFF, unl & 0xFFFFFFFF)
+        off += 12
+    struct.pack_into("<I", img, off, 0)
+    return bytes(img)
+
+
+def make_stock_pb2():
+    out = bytearray(b"\xFF" * 2048)
+    hdr = (0x44414F4C, 0x0B3C7000, 0x0B3C7000, 0x0B3C7000,
+           0x0B3C7000, 0x076E701C, 0x076E701C, 0xFFFFFFFF)
+    for idx, val in enumerate(hdr):
+        struct.pack_into("<I", out, idx * 4, val)
+    return bytes(out)
+
+
+def matches_pb2_image(buf, img):
+    if len(buf) != PB2_SIZE or len(img) != 2048:
+        return False
+    if buf[:0x7E0] != img[:0x7E0] or buf[0x7F0:2048] != img[0x7F0:2048]:
+        return False
+    return buf[2048:] == b"\xFF" * (PB2_SIZE - 2048)
+
+
+def classify_pb2_bytes(buf):
+    digest = hashlib.sha256(buf).hexdigest()
+    if digest == STOCK_PB2_SHA256:
+        return "stock", digest
+    std_img = build_postboot2_image(False)
+    if matches_pb2_image(buf, std_img):
+        return "installed_standard", digest
+    cin_img = build_postboot2_image(True)
+    if matches_pb2_image(buf, cin_img):
+        return "installed_cinema", digest
+    if buf[:0x28] == std_img[:0x28] and buf[2048:] == b"\xFF" * (PB2_SIZE - 2048):
+        return "upgrade", digest
+    return "unknown", digest
+
+
 def verify_unlock_signatures(svc):
-    values = read_halves(svc, [addr for addr, _allowed in SIG_CHECKS])
-    for (addr, allowed), value in zip(SIG_CHECKS, values):
+    addrs = [addr for addr, _allowed in SIG_CHECKS] + [addr for addr, _val in HOOK_BOUNDARY_CHECKS]
+    values = read_halves(svc, addrs)
+    sig_vals = values[:len(SIG_CHECKS)]
+    bound_vals = values[len(SIG_CHECKS):]
+    for (addr, allowed), value in zip(SIG_CHECKS, sig_vals):
         if value not in allowed:
             raise UnsupportedFirmware(
                 "固件特征不匹配 (0x%08X = 0x%04X)，仅支持初代 DC-S5 (MC801) 固件 2.9"
                 % (addr, value))
+    for (addr, expected), value in zip(HOOK_BOUNDARY_CHECKS, bound_vals):
+        if value != expected:
+            raise UnsupportedFirmware(
+                "Hook 边界锚点不匹配 (0x%08X = 0x%04X，期望 0x%04X)，仅支持初代 DC-S5 (MC801) 固件 2.9"
+                % (addr, value, expected))
+
+
+def verify_cinema_anchors(svc):
+    values = read_halves(svc, [addr for addr, _u, _s in CINEMA_PATCHES])
+    for (addr, unl, stk), value in zip(CINEMA_PATCHES, values):
+        if value not in (stk, unl):
+            raise UnsupportedFirmware(
+                "Cinema Mode 锚点不匹配 (0x%08X = 0x%04X)，已拒绝写入" % (addr, value))
+
+
+def _encode_ui_list(qids, flags):
+    out = bytearray((len(qids) + 1) * 8)
+    for k, qid in enumerate(qids):
+        struct.pack_into("<HHHH", out, k * 8, qid, flags, 0, 0)
+    struct.pack_into("<HHHH", out, len(qids) * 8, 0xFFFF, 0, 0, 0)
+    return bytes(out)
+
+
+def _encode_wl_list(qids):
+    return struct.pack("<%dH" % (len(qids) + 1), *(tuple(qids) + (0xFFFF,)))
 
 
 def inspect_unlock(svc):
-    """Read-only: are the open-gate anchors present and which patches are live?"""
-    info = {"totalAnchors": len(SIG_CHECKS), "totalPatches": len(UNLOCK_PATCHES)}
+    """Read-only: inspect v1.7 open-gate RAM, Cinema Mode, and postboot2 Flash state."""
+    info = {
+        "totalAnchors": len(SIG_CHECKS),
+        "totalPatches": len(UNLOCK_PATCHES),
+        "totalCinemaPatches": len(CINEMA_PATCHES),
+    }
     try:
-        values = read_halves(svc, [addr for addr, _allowed in SIG_CHECKS]
-                             + [patch[0] for patch in UNLOCK_PATCHES]
-                             + [CAP_WORD_ADDR])
-        anchors = values[:len(SIG_CHECKS)]
-        for (addr, allowed), value in zip(SIG_CHECKS, anchors):
+        addrs = (
+            [addr for addr, _allowed in SIG_CHECKS]
+            + [addr for addr, _val in HOOK_BOUNDARY_CHECKS]
+            + [patch[0] for patch in UNLOCK_PATCHES]
+            + [patch[0] for patch in CINEMA_PATCHES]
+            + [FLASH_HOOK_ADDR, FLASH_HOOK_ADDR + 2]
+        )
+        values = read_halves(svc, addrs)
+        pos = 0
+        sig_vals = values[pos:pos + len(SIG_CHECKS)]
+        pos += len(SIG_CHECKS)
+        bound_vals = values[pos:pos + len(HOOK_BOUNDARY_CHECKS)]
+        pos += len(HOOK_BOUNDARY_CHECKS)
+        patch_values = values[pos:pos + len(UNLOCK_PATCHES)]
+        pos += len(UNLOCK_PATCHES)
+        cinema_values = values[pos:pos + len(CINEMA_PATCHES)]
+        pos += len(CINEMA_PATCHES)
+        hook_vals = tuple(values[pos:pos + 2])
+
+        for (addr, allowed), value in zip(SIG_CHECKS, sig_vals):
             if value not in allowed:
                 raise UnsupportedFirmware(
                     "固件特征不匹配 (0x%08X = 0x%04X)，仅支持初代 DC-S5 (MC801) 固件 2.9"
                     % (addr, value))
-        patch_values = values[len(SIG_CHECKS):len(SIG_CHECKS) + len(UNLOCK_PATCHES)]
-        unlocked_words = sum(1 for patch, value in zip(UNLOCK_PATCHES, patch_values)
-                             if value == patch[1])
-        stock_words = sum(1 for patch, value in zip(UNLOCK_PATCHES, patch_values)
-                          if value == patch[2])
-        cap_word = values[-1]
-        unlocked = unlocked_words == len(UNLOCK_PATCHES) or cap_word == 0x2000
+        for (addr, expected), value in zip(HOOK_BOUNDARY_CHECKS, bound_vals):
+            if value != expected:
+                raise UnsupportedFirmware(
+                    "Hook 边界锚点不匹配 (0x%08X = 0x%04X，期望 0x%04X)，仅支持初代 DC-S5 (MC801) 固件 2.9"
+                    % (addr, value, expected))
+
+        unlocked_words = sum(1 for patch, value in zip(UNLOCK_PATCHES, patch_values) if value == patch[1])
+        stock_words = sum(1 for patch, value in zip(UNLOCK_PATCHES, patch_values) if value == patch[2])
+        cinema_words = sum(1 for patch, value in zip(CINEMA_PATCHES, cinema_values) if value == patch[1])
+        cinema_supported = all(value in (patch[1], patch[2]) for patch, value in zip(CINEMA_PATCHES, cinema_values))
+
+        by_addr = {patch[0]: value for patch, value in zip(UNLOCK_PATCHES, patch_values)}
+        ram_unlocked = (
+            by_addr[0x868261B6] == 0x2000
+            and by_addr[0x866931B8] == 0xD200
+            and by_addr[0x866931D4] == 0xD360
+            and by_addr[0x866ACC9C] == 0xBF00
+            and by_addr[0x8664425C] == 0xBF00
+        )
+        ram_cinema = cinema_words == len(CINEMA_PATCHES)
+        flash_staged = hook_vals == FLASH_HOOK_PATCH
+
+        pb2_buf = read_bytes(svc, PB2_RAM_BASE, PB2_SIZE)
+        pb2_state, pb2_sha256 = classify_pb2_bytes(pb2_buf)
+        pb2_supported = pb2_state != "unknown"
+        permanent_installed = pb2_state in ("installed_standard", "installed_cinema")
+        permanent_cinema = pb2_state == "installed_cinema"
+
+        unlocked = ram_unlocked or permanent_installed
+        cinema_mode = ram_cinema or permanent_cinema
+        is_stock = (stock_words == len(UNLOCK_PATCHES)) and (cinema_words == 0) and (pb2_state == "stock")
+
         info.update({
             "supported": True,
             "firmware": "MC801 2.9",
             "unlocked": unlocked,
-            "fullyUnlocked": unlocked_words == len(UNLOCK_PATCHES),
-            "stock": stock_words == len(UNLOCK_PATCHES),
+            "ramUnlocked": ram_unlocked,
+            "fullyUnlocked": unlocked_words == len(UNLOCK_PATCHES) or permanent_installed,
+            "stock": is_stock,
             "unlockedWords": unlocked_words,
             "verifiedAnchors": len(SIG_CHECKS),
+            "cinemaMode": cinema_mode,
+            "ramCinema": ram_cinema,
+            "cinemaSupported": cinema_supported,
+            "cinemaWords": cinema_words,
+            "pb2State": pb2_state,
+            "pb2Sha256": pb2_sha256,
+            "pb2Supported": pb2_supported,
+            "permanentInstalled": permanent_installed,
+            "permanentCinema": permanent_cinema,
+            "flashStaged": flash_staged,
         })
+        if not pb2_supported:
+            info["pb2Error"] = "检测到非标准 postboot2 内存内容 (%s...)，为安全已禁用 Flash 持久化写入（纯 RAM 模式仍可用）" % pb2_sha256[:16]
     except Exception as exc:  # wrong body, wrong addresses or a dropped USB frame
         info.update({"supported": False, "unlocked": False, "error": str(exc)})
     return info
 
 
-def apply_unlock(svc, enable):
-    """Write or restore the 19 open-gate patches, verifying every readback."""
+def _write_bytes_with_progress(svc, base_addr, data, done_ref, total, step=32):
+    for off in range(0, len(data), 2):
+        val = struct.unpack_from("<H", data, off)[0]
+        write_half(svc, base_addr + off, val)
+        done_ref[0] += 1
+        if done_ref[0] % step == 0 or done_ref[0] == total:
+            print("PROGRESS %d %d" % (done_ref[0], total), flush=True)
+
+
+def apply_unlock(svc, enable, cinema=False):
+    """Apply or restore v1.5/v1.7 volatile RAM open-gate + live HDMI + optional Cinema Mode."""
     verify_unlock_signatures(svc)
+    cinema_vals = read_halves(svc, [addr for addr, _u, _s in CINEMA_PATCHES])
+    cinema_currently_active = any(val == unl for (_a, unl, _s), val in zip(CINEMA_PATCHES, cinema_vals))
+    want_cinema = bool(enable and cinema)
+    touch_cinema = want_cinema or cinema_currently_active
+    if touch_cinema:
+        verify_cinema_anchors(svc)
+
     logs = ["特征校验通过：MC801 固件 2.9（%d/%d 锚点吻合）"
             % (len(SIG_CHECKS), len(SIG_CHECKS))]
-    total = len(UNLOCK_PATCHES)
-    for index, (addr, unlocked_value, stock_value) in enumerate(UNLOCK_PATCHES):
+
+    ntsc_ui_blob = _encode_ui_list(NTSC_UI_NEW, 0x0101)
+    pal_ui_blob = _encode_ui_list(PAL_UI_NEW, 0x0101)
+    ntsc_wl_blob = _encode_wl_list(NTSC_WL_NEW)
+    pal_wl_blob = _encode_wl_list(PAL_WL_NEW)
+    live0 = read_half(svc, LIVE_UI_BASE)
+
+    live_blob = None
+    live_label = None
+    if enable:
+        if live0 in (0x0092, 0x00ED):
+            live_blob = _encode_ui_list(NTSC_UI_NEW, 0x0104)
+            live_label = "NTSC MOV"
+        elif live0 in (0x0093, 0x00F3):
+            live_blob = _encode_ui_list(PAL_UI_NEW, 0x0104)
+            live_label = "PAL MOV"
+    else:
+        if live0 == 0x00ED:
+            live_blob = _encode_ui_list(NTSC_UI_STK, 0x0104)
+            live_label = "NTSC MOV"
+        elif live0 == 0x00F3:
+            live_blob = _encode_ui_list(PAL_UI_STK, 0x0104)
+            live_label = "PAL MOV"
+
+    total = len(UNLOCK_PATCHES) + (len(CINEMA_PATCHES) if touch_cinema else 0)
+    if enable:
+        total += (len(ntsc_ui_blob) + len(pal_ui_blob) + len(ntsc_wl_blob) + len(pal_wl_blob)) // 2
+    if live_blob is not None:
+        total += len(live_blob) // 2
+    done = [0]
+
+    if enable:
+        for base, blob, label in (
+            (NEW_NTSC_UI, ntsc_ui_blob, "NTSC UI"),
+            (NEW_PAL_UI, pal_ui_blob, "PAL UI"),
+            (NEW_NTSC_WL, ntsc_wl_blob, "NTSC WL"),
+            (NEW_PAL_WL, pal_wl_blob, "PAL WL"),
+        ):
+            _write_bytes_with_progress(svc, base, blob, done, total)
+            if read_bytes(svc, base, len(blob)) != blob:
+                raise RuntimeError("扩展表 %s 回读校验不一致 (0x%08X)" % (label, base))
+        logs.append("已写入并校验扩展表（6K/5.9K 置顶，保留全部原厂模式）")
+
+    for addr, unlocked_value, stock_value in UNLOCK_PATCHES:
         target = unlocked_value if enable else stock_value
         write_half(svc, addr, target)
         got = read_half(svc, addr)
         if got != target:
             raise RuntimeError("回读校验不一致 0x%08X：实际 0x%04X，期望 0x%04X"
                                % (addr, got, target))
-        print("PROGRESS %d %d" % (index + 1, total), flush=True)
-    logs.append(
-        "写入并校验完成：%d/%d 半字生效（6K 片门全开 + 5.9K + 不限时录制 + 电源开关记忆）"
-        % (total, total) if enable else
-        "恢复并校验完成：%d/%d 半字已还原为原厂默认状态" % (total, total))
-    return {"ok": True, "unlocked": bool(enable), "verifiedWords": total, "logs": logs}
+        done[0] += 1
+        print("PROGRESS %d %d" % (done[0], total), flush=True)
+
+    if touch_cinema:
+        for addr, unlocked_value, stock_value in CINEMA_PATCHES:
+            target = unlocked_value if want_cinema else stock_value
+            write_half(svc, addr, target)
+            got = read_half(svc, addr)
+            if got != target:
+                raise RuntimeError("Cinema Mode 回读校验不一致 0x%08X：实际 0x%04X，期望 0x%04X"
+                                   % (addr, got, target))
+            done[0] += 1
+            print("PROGRESS %d %d" % (done[0], total), flush=True)
+
+    if live_blob is not None:
+        _write_bytes_with_progress(svc, LIVE_UI_BASE, live_blob, done, total)
+        logs.append("已实时刷新机内菜单列表（%s）" % live_label)
+
+    verified_words = len(UNLOCK_PATCHES) + (len(CINEMA_PATCHES) if want_cinema else 0)
+    if enable:
+        logs.append(
+            "纯 RAM 解锁完成：6K 片门全开 + 5.9K (23.98p/29.97p/PAL 25p) + 实时 HDMI + 不限时录制"
+            + (" + Cinema Mode (真 0% V-Log 锐化/降噪)" if want_cinema else "")
+        )
+    else:
+        logs.append("恢复并校验完成：已还原全部 RAM 补丁为原厂默认状态")
+    return {
+        "ok": True,
+        "unlocked": bool(enable),
+        "cinemaMode": want_cinema,
+        "verifiedWords": verified_words,
+        "logs": logs,
+    }
+
+
+def _prepare_hook_region(svc):
+    cur = tuple(read_halves(svc, [FLASH_HOOK_REGION_ADDR + k * 2 for k in range(4)]))
+    if cur == FLASH_HOOK_REGION_STOCK:
+        return False
+    if cur != FLASH_HOOK_REGION_TRAMP:
+        raise RuntimeError(
+            "0x866930E8 指令状态异常 (%s)，已拒绝写入 Flash"
+            % " ".join("0x%04X" % v for v in cur)
+        )
+    for k, val in enumerate(FLASH_HOOK_REGION_STOCK):
+        addr = FLASH_HOOK_REGION_ADDR + k * 2
+        write_half(svc, addr, val)
+        if read_half(svc, addr) != val:
+            raise RuntimeError("恢复 0x866930E8 原厂指令校验失败")
+    return True
+
+
+def disarm_flash_hook_and_scratch(svc):
+    write_half(svc, FLASH_HOOK_ADDR, FLASH_HOOK_STOCK[0])
+    write_half(svc, FLASH_HOOK_ADDR + 2, FLASH_HOOK_STOCK[1])
+    for k in range(len(FLASH_STUB)):
+        write_half(svc, FLASH_LOADER_ADDR + k * 2, 0xFFFF)
+    for k in range(10):
+        write_half(svc, FLASH_STATUS_ADDR + k * 2, 0xFFFF)
+
+
+def stage_flash_unlock(svc, action, cinema=False):
+    """Step 1 of 2 for opt-in Flash persistence: stage 2 KiB postboot2 image & arm hook."""
+    if action not in ("install", "uninstall"):
+        raise ValueError("action must be install or uninstall")
+    want_cinema = bool(action == "install" and cinema)
+
+    verify_unlock_signatures(svc)
+    pb2_buf = read_bytes(svc, PB2_RAM_BASE, PB2_SIZE)
+    pb2_state, pb2_sha256 = classify_pb2_bytes(pb2_buf)
+    if pb2_state == "unknown":
+        raise UnsupportedFirmware(
+            "检测到非标准 postboot2 内存内容 (%s...)，已拒绝写入 Flash" % pb2_sha256[:16]
+        )
+    if want_cinema:
+        verify_cinema_anchors(svc)
+
+    tramp_restored = _prepare_hook_region(svc)
+    img = build_postboot2_image(want_cinema) if action == "install" else make_stock_pb2()
+    stub_bytes = struct.pack("<%dH" % len(FLASH_STUB), *FLASH_STUB)
+
+    total = len(img) // 2 + 10 + len(FLASH_STUB) + 2
+    done = [0]
+    _write_bytes_with_progress(svc, FLASH_SRC_RAM, img, done, total, step=32)
+    if read_bytes(svc, FLASH_SRC_RAM, len(img)) != img:
+        raise RuntimeError("暂存区 0x870F0000 2048 字节回读校验不一致，已中止")
+
+    for k in range(10):
+        write_half(svc, FLASH_STATUS_ADDR + k * 2, 0)
+        done[0] += 1
+    print("PROGRESS %d %d" % (done[0], total), flush=True)
+
+    _write_bytes_with_progress(svc, FLASH_LOADER_ADDR, stub_bytes, done, total, step=16)
+    if read_bytes(svc, FLASH_LOADER_ADDR, len(stub_bytes)) != stub_bytes:
+        raise RuntimeError("Flash 加载器 0x870DD000 回读校验不一致，已中止")
+
+    write_half(svc, FLASH_HOOK_ADDR, FLASH_HOOK_PATCH[0])
+    done[0] += 1
+    write_half(svc, FLASH_HOOK_ADDR + 2, FLASH_HOOK_PATCH[1])
+    done[0] += 1
+    print("PROGRESS %d %d" % (total, total), flush=True)
+
+    logs = [
+        "postboot2 状态校验通过：%s (SHA-256: %s...)" % (pb2_state, pb2_sha256[:16]),
+    ]
+    if tramp_restored:
+        logs.append("检测到已有持久跳板，已安全还原临时 Hook 区域")
+    logs.append("2048 字节镜像与 Flash 写入存根已就绪，请在相机打开 MENU → 视频 → 录制质量 触发提交")
+    return {
+        "ok": True,
+        "staged": True,
+        "action": action,
+        "cinemaMode": want_cinema,
+        "pb2StateBefore": pb2_state,
+        "logs": logs,
+    }
+
+
+def verify_flash_unlock(svc, action, cinema=False):
+    """Step 2 of 2 for opt-in Flash persistence: verify 2048-byte flash readback & disarm hook."""
+    if action not in ("install", "uninstall"):
+        raise ValueError("action must be install or uninstall")
+    want_cinema = bool(action == "install" and cinema)
+
+    status_raw = read_bytes(svc, FLASH_STATUS_ADDR, 20)
+    ran, wrc, rrc, hdr0, dst = struct.unpack_from("<5I", status_raw, 0)
+    if ran != 1:
+        return {
+            "ok": False,
+            "notTriggered": True,
+            "ran": ran,
+            "wrc": wrc,
+            "rrc": rrc,
+            "error": "尚未检测到相机菜单触发：请保持 USB 连接，在相机上打开 MENU → 视频 → 录制质量，看到列表后再点击「完成校验」。",
+        }
+
+    expected = build_postboot2_image(want_cinema) if action == "install" else make_stock_pb2()
+    cleanup_err = None
+    mism = 0
+    try:
+        print("PROGRESS 1 3", flush=True)
+        rb = read_bytes(svc, FLASH_RB_RAM, 2048)
+        print("PROGRESS 2 3", flush=True)
+        mism = sum(1 for a, b in zip(rb, expected) if a != b)
+    finally:
+        try:
+            disarm_flash_hook_and_scratch(svc)
+        except Exception as exc:
+            cleanup_err = exc
+    print("PROGRESS 3 3", flush=True)
+
+    if cleanup_err is not None:
+        raise RuntimeError("写入后清理临时 Hook 失败：%s" % cleanup_err)
+    if wrc != 0 or rrc != 0:
+        raise RuntimeError("Flash 写入返回错误 (wrc=0x%08X rrc=0x%08X)，临时 Hook 已还原" % (wrc, rrc))
+    if mism != 0:
+        raise RuntimeError("Flash 回读校验不一致（%d/2048 字节不匹配），临时 Hook 已还原" % mism)
+
+    return {
+        "ok": True,
+        "verified": True,
+        "action": action,
+        "cinemaMode": want_cinema,
+        "verifiedBytes": 2048,
+        "ran": ran,
+        "wrc": wrc,
+        "rrc": rrc,
+        "hdr0": "0x%08X" % hdr0,
+        "dst": "0x%08X" % dst,
+        "logs": [
+            "VERIFIED 2048/2048 字节 Flash 回读完全一致 (%s%s)，临时 Hook 已安全卸载"
+            % (action, "+cinema" if want_cinema else ""),
+        ],
+    }
+
+
+def cancel_flash_unlock(svc):
+    """Cancel a staged Flash commit and disarm the hook without touching Flash."""
+    disarm_flash_hook_and_scratch(svc)
+    return {
+        "ok": True,
+        "cancelled": True,
+        "logs": ["已取消 Flash 提交并卸载临时 Hook 与暂存存根（未写入内部存储）"],
+    }
 
 
 def load_lut_payloads():
@@ -912,10 +1425,34 @@ def summarize_blocks(start, labels, block=1024):
              "kind": names[r["kind"]], "kib": (r["end"] - r["start"]) // 1024} for r in runs]
 
 
-def cmd_set_unlock(enable):
+def cmd_set_unlock(enable, cinema=False):
     svc = protocol().Service(settle=0.002)
     try:
-        print(json.dumps(apply_unlock(svc, enable)))
+        print(json.dumps(apply_unlock(svc, enable, cinema=cinema)))
+    finally:
+        svc.close()
+
+
+def cmd_flash_stage(action, cinema=False):
+    svc = protocol().Service(settle=0.002)
+    try:
+        print(json.dumps(stage_flash_unlock(svc, action, cinema=cinema)))
+    finally:
+        svc.close()
+
+
+def cmd_flash_verify(action, cinema=False):
+    svc = protocol().Service(settle=0.002)
+    try:
+        print(json.dumps(verify_flash_unlock(svc, action, cinema=cinema)))
+    finally:
+        svc.close()
+
+
+def cmd_flash_cancel():
+    svc = protocol().Service(settle=0.002)
+    try:
+        print(json.dumps(cancel_flash_unlock(svc)))
     finally:
         svc.close()
 
@@ -1061,8 +1598,9 @@ def cmd_dump_mem(start, length, out_path, include_identify=False, require_v29=Fa
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["status", "dump", "dump-mem", "apply", "apply-id", "apply-slot",
-                                    "restore", "restore-id", "scan", "set-unlock", "set-lut",
-                                    "upload-lut", "set-update-bypass"])
+                                    "restore", "restore-id", "scan", "set-unlock",
+                                    "flash-stage", "flash-verify", "flash-cancel",
+                                    "set-lut", "upload-lut", "set-update-bypass"])
     ap.add_argument("args", nargs="*")
     a = ap.parse_args()
     if a.cmd == "status":
@@ -1094,9 +1632,26 @@ def main():
     elif a.cmd == "restore":
         cmd_restore()
     elif a.cmd == "set-unlock":
-        if len(a.args) != 1 or a.args[0] not in ("0", "1"):
-            raise ValueError("set-unlock requires 0 or 1")
-        cmd_set_unlock(a.args[0] == "1")
+        if len(a.args) not in (1, 2) or a.args[0] not in ("0", "1"):
+            raise ValueError("set-unlock requires <0|1> [cinema:0|1]")
+        cinema = len(a.args) == 2 and a.args[1] == "1"
+        if len(a.args) == 2 and a.args[1] not in ("0", "1"):
+            raise ValueError("set-unlock cinema flag must be 0 or 1")
+        cmd_set_unlock(a.args[0] == "1", cinema=cinema)
+    elif a.cmd == "flash-stage":
+        if len(a.args) not in (1, 2) or a.args[0] not in ("install", "uninstall"):
+            raise ValueError("flash-stage requires <install|uninstall> [cinema:0|1]")
+        if len(a.args) == 2 and a.args[1] not in ("0", "1"):
+            raise ValueError("flash-stage cinema flag must be 0 or 1")
+        cmd_flash_stage(a.args[0], cinema=(len(a.args) == 2 and a.args[1] == "1"))
+    elif a.cmd == "flash-verify":
+        if len(a.args) not in (1, 2) or a.args[0] not in ("install", "uninstall"):
+            raise ValueError("flash-verify requires <install|uninstall> [cinema:0|1]")
+        if len(a.args) == 2 and a.args[1] not in ("0", "1"):
+            raise ValueError("flash-verify cinema flag must be 0 or 1")
+        cmd_flash_verify(a.args[0], cinema=(len(a.args) == 2 and a.args[1] == "1"))
+    elif a.cmd == "flash-cancel":
+        cmd_flash_cancel()
     elif a.cmd == "set-lut":
         if len(a.args) < 1 or a.args[0] not in ("0", "1"):
             raise ValueError("set-lut requires <0|1> [fast|lossless] [0|1]")

@@ -6,8 +6,10 @@ import org.json.JSONObject;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 
@@ -44,54 +46,203 @@ public final class LumixProtocol {
     public static final int MAX_SAMPLES = 3 * 44100;
     public static final long MAX_TABLE_BYTES = 0x100000L;
 
-    // rileydeacon/s5-unlocker: MC801 FW 2.9 13 firmware signature anchors {addr, allowed1, allowed2}
+    // rileydeacon/s5-unlocker v1.7: 47 static MC801 FW 2.9 anchors {addr, allowed1, allowed2}
     public static final long[][] SIG_CHECKS = {
             {0x866B493AL, 0x2801L, -1L},
             {0x866B493EL, 0xB2E0L, -1L},
             {0x866B4952L, 0x486BL, -1L},
             {0x866B4956L, 0xBD10L, -1L},
-            {0x86F15E8CL, 0x00CEL, -1L},
-            {0x86F15E98L, 0xFFFFL, -1L},
-            {0x87089604L, 0x00CEL, -1L},
-            {0x87089634L, 0xFFFFL, -1L},
-            {0x08A68C4CL, 0x00CEL, -1L},
-            {0x08A6844CL, 0x00CEL, -1L},
             {0x868261B4L, 0x460DL, -1L},
             {0x868261B6L, 0x4628L, 0x2000L},
             {0x868261B8L, 0xE8BDL, -1L},
+            {0x866ACC9CL, 0xD1E7L, 0xBF00L},
+            {0x8664425CL, 0xD17BL, 0xBF00L},
+            {0x86462C34L, 0x5E30L, 0xD440L},
+            {0x86462C36L, 0x06F1L, 0x870DL},
+            {0x86462C40L, 0x5E9AL, 0xD4C0L},
+            {0x86462C42L, 0x06F1L, 0x870DL},
+            {0x866931B8L, 0x8B6CL, 0xD200L},
+            {0x866931BAL, 0x08A6L, 0x870DL},
+            {0x866931D4L, 0x8C84L, 0xD360L},
+            {0x866931D6L, 0x08A6L, 0x870DL},
+            {0x86F15E84L, 0x00C0L, -1L},
+            {0x86F15E98L, 0xFFFFL, -1L},
+            {0x86F15ED2L, 0x00C1L, -1L},
+            {0x86F15EDEL, 0xFFFFL, -1L},
+            {0x870895E4L, 0x00C0L, -1L},
+            {0x87089634L, 0xFFFFL, -1L},
+            {0x870896BCL, 0x00C1L, -1L},
+            {0x870896ECL, 0xFFFFL, -1L},
+            {0x86809784L, 0xE92DL, -1L},
+            {0x86809992L, 0xB570L, -1L},
+            {0x86860964L, 0x2801L, -1L},
+            {0x86860990L, 0x2008L, -1L},
+            {0x8640FF76L, 0xB5F8L, -1L},
+            {0x86410026L, 0xB508L, -1L},
+            {0x877C20BEL, 0xF241L, 0xF640L},
+            {0x877C20C0L, 0x7040L, 0x4000L},
+            {0x877C20C4L, 0xF640L, -1L},
+            {0x877C20C6L, 0x7080L, 0x0000L},
+            {0x8656E0F0L, 0xF241L, 0xF640L},
+            {0x8656E0F2L, 0x7040L, 0x4000L},
+            {0x8656E0F6L, 0xF640L, -1L},
+            {0x8656E0F8L, 0x7080L, 0x0000L},
+            {0x866DF88AL, 0xF241L, 0xF640L},
+            {0x866DF88CL, 0x7140L, 0x4100L},
+            {0x866DF890L, 0xF640L, -1L},
+            {0x866DF892L, 0x7180L, 0x0100L},
+            {0x86A08AF8L, 0x1740L, 0x0C00L},
+            {0x86A08B24L, 0x03E9L, -1L},
+            {0x86A10CC0L, 0x0002L, -1L},
+            {0x86A10E40L, 0x0002L, -1L},
+    };
+    public static final long[][] HOOK_BOUNDARY_CHECKS = {
+            {0x866930E6L, 0xD00AL},
+            {0x866930F0L, 0x2805L},
     };
 
-    // rileydeacon/s5-unlocker: 19 volatile RAM halfword patches {addr, unlockVal, stockVal}
+    // v1.5 expanded volatile RAM tables: 6K/5.9K at top of MOV, 100% stock modes preserved
+    public static final long NEW_NTSC_UI = 0x870DD200L;
+    public static final long NEW_PAL_UI = 0x870DD360L;
+    public static final long NEW_NTSC_WL = 0x870DD440L;
+    public static final long NEW_PAL_WL = 0x870DD4C0L;
+    public static final long LIVE_UI_BASE = 0x08A6836CL;
+
+    public static final int[] NTSC_UI_STK = {
+            0x0092, 0x8092, 0x0094, 0x8094, 0x0095, 0x8095, 0x0096, 0x8096,
+            0x0097, 0x8097, 0x009B, 0x809B, 0x009F, 0x809F, 0x00A1, 0x80A1,
+            0x00A5, 0x80A5, 0x00A8, 0x80A8, 0x00A7, 0x80A7, 0x00BE, 0x80BE,
+            0x00C0, 0x80C0, 0x00CC, 0x80CC, 0x00CE, 0x80CE, 0x00D1, 0x80D1,
+            0x00D2, 0x80D2,
+    };
+    public static final int[] NTSC_UI_NEW = {
+            0x00ED, 0x80ED, 0x00F4, 0x80F4, 0x00F1, 0x80F1,
+            0x0092, 0x8092, 0x0094, 0x8094, 0x0095, 0x8095, 0x0096, 0x8096,
+            0x0097, 0x8097, 0x009B, 0x809B, 0x009F, 0x809F, 0x00A1, 0x80A1,
+            0x00A5, 0x80A5, 0x00A8, 0x80A8, 0x00A7, 0x80A7, 0x00BE, 0x80BE,
+            0x00C0, 0x80C0, 0x00CC, 0x80CC, 0x00CE, 0x80CE, 0x00D1, 0x80D1,
+            0x00D2, 0x80D2,
+    };
+    public static final int[] PAL_UI_STK = {
+            0x0093, 0x8093, 0x00FE, 0x80FE, 0x00FF, 0x80FF, 0x009C, 0x809C,
+            0x00A0, 0x80A0, 0x00A2, 0x80A2, 0x00A6, 0x80A6, 0x00BF, 0x80BF,
+            0x00C1, 0x80C1, 0x00CD, 0x80CD, 0x00CF, 0x80CF,
+    };
+    public static final int[] PAL_UI_NEW = {
+            0x00F3, 0x80F3,
+            0x0093, 0x8093, 0x00FE, 0x80FE, 0x00FF, 0x80FF, 0x009C, 0x809C,
+            0x00A0, 0x80A0, 0x00A2, 0x80A2, 0x00A6, 0x80A6, 0x00BF, 0x80BF,
+            0x00C1, 0x80C1, 0x00CD, 0x80CD, 0x00CF, 0x80CF,
+    };
+    public static final int[] NTSC_WL_NEW = {
+            0x00ED, 0x80ED, 0x00F4, 0x80F4, 0x00F1, 0x80F1,
+            0x0021, 0x8021, 0x0023, 0x8023, 0x0026, 0x8026, 0x001C, 0x801C,
+            0x001F, 0x801F, 0x00F9, 0x80F9, 0x00FB, 0x80FB, 0x00FD, 0x80FD,
+            0x008B, 0x808B, 0x0092, 0x8092, 0x0094, 0x8094, 0x0095, 0x8095,
+            0x0096, 0x8096, 0x0097, 0x8097, 0x009F, 0x809F, 0x00A5, 0x80A5,
+            0x00A7, 0x80A7, 0x009B, 0x809B, 0x00A1, 0x80A1, 0x00A8, 0x80A8,
+            0x00BE, 0x80BE, 0x00C0, 0x80C0, 0x00CC, 0x80CC, 0x00CE, 0x80CE,
+            0x00D1, 0x80D1, 0x00D2, 0x80D2,
+    };
+    public static final int[] PAL_WL_NEW = {
+            0x00F3, 0x80F3,
+            0x0022, 0x8022, 0x0024, 0x8024, 0x001D, 0x801D, 0x00FA, 0x80FA,
+            0x00FC, 0x80FC, 0x008C, 0x808C, 0x0093, 0x8093, 0x00FF, 0x80FF,
+            0x00FE, 0x80FE, 0x00A0, 0x80A0, 0x00A6, 0x80A6, 0x009C, 0x809C,
+            0x00A2, 0x80A2, 0x00BF, 0x80BF, 0x00C1, 0x80C1, 0x00CD, 0x80CD,
+            0x00CF, 0x80CF,
+    };
+
+    // rileydeacon/s5-unlocker v1.5: 11 core control halfwords {addr, unlockVal, stockVal}
     public static final long[][] UNLOCK_PATCHES = {
-            // 1) NTSC Validator Whitelist (0x86F15E30 tail)
-            {0x86F15E90L, 0x00F1L, 0x00D1L},
-            {0x86F15E92L, 0x80F1L, 0x80D1L},
-            {0x86F15E94L, 0x00EDL, 0x00D2L},
-            {0x86F15E96L, 0x80EDL, 0x80D2L},
-
-            // 2) Master ROM-in-RAM MOV Template (0x87089524 tail — survives soft power-off/on)
-            {0x87089614L, 0x00F1L, 0x00D1L},
-            {0x8708961CL, 0x80F1L, 0x80D1L},
-            {0x87089624L, 0x00EDL, 0x00D2L},
-            {0x8708962CL, 0x80EDL, 0x80D2L},
-
-            // 3) Active NTSC MOV Source Template (0x08A68B6C tail)
-            {0x08A68C5CL, 0x00F1L, 0x00D1L},
-            {0x08A68C64L, 0x80F1L, 0x80D1L},
-            {0x08A68C6CL, 0x00EDL, 0x00D2L},
-            {0x08A68C74L, 0x80EDL, 0x80D2L},
-
-            // 4) Live UI Menu Table (0x08A6836C tail, visibility=0x0104)
-            {0x08A6845CL, 0x00F1L, 0x00D1L},
-            {0x08A6845EL, 0x0104L, 0x0104L},
-            {0x08A68464L, 0x80F1L, 0x80D1L},
-            {0x08A6846CL, 0x00EDL, 0x00D2L},
-            {0x08A6846EL, 0x0104L, 0x0104L},
-            {0x08A68474L, 0x80EDL, 0x80D2L},
-
-            // 5) Unlimited recording in ALL limited modes (0x86826102 returns 0)
+            {0x86462C34L, 0xD440L, 0x5E30L},
+            {0x86462C36L, 0x870DL, 0x06F1L},
+            {0x86462C40L, 0xD4C0L, 0x5E9AL},
+            {0x86462C42L, 0x870DL, 0x06F1L},
+            {0x866931B8L, 0xD200L, 0x8B6CL},
+            {0x866931BAL, 0x870DL, 0x08A6L},
+            {0x866931D4L, 0xD360L, 0x8C84L},
+            {0x866931D6L, 0x870DL, 0x08A6L},
             {0x868261B6L, 0x2000L, 0x4628L},
+            {0x866ACC9CL, 0xBF00L, 0xD1E7L},
+            {0x8664425CL, 0xBF00L, 0xD17BL},
     };
+
+    // rileydeacon/s5-unlocker v1.7: Cinema Mode (12 halfwords: Zero V-Log NR & Sharpening)
+    public static final long[][] CINEMA_PATCHES = {
+            {0x86514FBCL, 0xE006L, 0xD006L},
+            {0x8652DA84L, 0x200BL, 0x201DL},
+            {0x867CD284L, 0x200BL, 0x201EL},
+            {0x865256B4L, 0x2301L, 0x4879L},
+            {0x865256B6L, 0xE7F9L, 0xF24DL},
+            {0x865256B8L, 0xBF00L, 0x433CL},
+            {0x867C936AL, 0x2001L, 0x488BL},
+            {0x867C936CL, 0xE0B5L, 0xF64DL},
+            {0x867C936EL, 0xBF00L, 0x734EL},
+            {0x86524AA8L, 0x2001L, 0x4891L},
+            {0x86524AAAL, 0xE006L, 0xF64EL},
+            {0x86524AACL, 0xBF00L, 0x61F4L},
+    };
+
+    // rileydeacon/s5-unlocker v1.6/v1.7: Opt-in postboot2 Flash persistence
+    public static final long FLASH_SRC_RAM = 0x870F0000L;
+    public static final long FLASH_RB_RAM = 0x870F2000L;
+    public static final long PB2_RAM_BASE = 0x876E7000L;
+    public static final int PB2_SIZE = 0x20000;
+    public static final String STOCK_PB2_SHA256 = "76a627dc813626668f242f3da0001e9c7df6cb6983a68093951b42d4b8a81284";
+    public static final long FLASH_LOADER_ADDR = 0x870DD000L;
+    public static final long FLASH_STATUS_ADDR = 0x870DD100L;
+    public static final long FLASH_HOOK_ADDR = 0x866930EAL;
+    public static final int[] FLASH_HOOK_STOCK = {0xF021, 0xFBF6};
+    public static final int[] FLASH_HOOK_PATCH = {0xF249, 0xDF89};
+    public static final long FLASH_HOOK_REGION_ADDR = 0x866930E8L;
+    public static final int[] FLASH_HOOK_REGION_STOCK = {0x2000, 0xF021, 0xFBF6, 0xB188};
+    public static final int[] FLASH_HOOK_REGION_TRAMP = {0xF8DF, 0xF000, 0x7029, 0x076E};
+    public static final int[] FLASH_STUB = {
+            0xB57F, 0x4C0F, 0x6820, 0xB9B0, 0x2001, 0x6020, 0xF732, 0xD7B3,
+            0x480C, 0x490D, 0x4A0D, 0xF72C, 0xDBB5, 0x6060, 0x480A, 0x490C,
+            0x4A0A, 0xF72C, 0xDCB6, 0x60A0, 0xF732, 0xD7A5, 0x4D09, 0x6828,
+            0x60E0, 0x68E8, 0x6120, 0xE8BD, 0x407F, 0xF5D7, 0x9C4E, 0xBF00,
+            0xD100, 0x870D, 0x0000, 0x070F, 0x0000, 0x4048, 0x0800, 0x0000,
+            0x2000, 0x070F, 0x2000, 0x870F,
+    };
+    private static final String OPTB_B64 =
+            "TE9BRABwPAsAcDwL6DBpBvAwaQYgcG4HKHBuB//////f+ADwKXBuB/C0JkgmSSdKAWBCYDCkIGgA" +
+            "KAjQA2hhaItCAtCiaJNCKdEMNPPnN6QgaAAoCNADiGFoi0IC0KJok0Ic0Qw08+cZSBpJGkoDaAtg" +
+            "BDAEMQQ6+dEfpCBoACgD0KJoAmAMNPjnKKQgaAAoA9CiaAKADDT45wAlAOAPTQ9MASAgYGVgDkuY" +
+            "Rw5LmEfwvAAgDUuYRwAoAdEMSxhHDEsYR+gwaYYAICHw9vuIsQBybocA0g2HEAMAAAAW1brgd26H" +
+            "d/9ABicAQQbbSGsGFTFpBvEwaQY0LEaGMF7xBkDUDYdALEaGml7xBsDUDYe4MWmGbIumCADSDYfU" +
+            "MWmGhIymCGDTDYcAAAAAtmGChihGAAAAIAAAnMxqhufRAAAAvwAAXEJkhnvRAAAAvwAAAAAAAP//" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "///////////////////////////////////////////////////////////////////////////t" +
+            "AAEBAAAAAO2AAQEAAAAA9AABAQAAAAD0gAEBAAAAAPEAAQEAAAAA8YABAQAAAACSAAEBAAAAAJKA" +
+            "AQEAAAAAlAABAQAAAACUgAEBAAAAAJUAAQEAAAAAlYABAQAAAACWAAEBAAAAAJaAAQEAAAAAlwAB" +
+            "AQAAAACXgAEBAAAAAJsAAQEAAAAAm4ABAQAAAACfAAEBAAAAAJ+AAQEAAAAAoQABAQAAAAChgAEB" +
+            "AAAAAKUAAQEAAAAApYABAQAAAACoAAEBAAAAAKiAAQEAAAAApwABAQAAAACngAEBAAAAAL4AAQEA" +
+            "AAAAvoABAQAAAADAAAEBAAAAAMCAAQEAAAAAzAABAQAAAADMgAEBAAAAAM4AAQEAAAAAzoABAQAA" +
+            "AADRAAEBAAAAANGAAQEAAAAA0gABAQAAAADSgAEBAAAAAP//AAAAAAAA////////////////////" +
+            "////////////8wABAQAAAADzgAEBAAAAAJMAAQEAAAAAk4ABAQAAAAD+AAEBAAAAAP6AAQEAAAAA" +
+            "/wABAQAAAAD/gAEBAAAAAJwAAQEAAAAAnIABAQAAAACgAAEBAAAAAKCAAQEAAAAAogABAQAAAACi" +
+            "gAEBAAAAAKYAAQEAAAAApoABAQAAAAC/AAEBAAAAAL+AAQEAAAAAwQABAQAAAADBgAEBAAAAAM0A" +
+            "AQEAAAAAzYABAQAAAADPAAEBAAAAAM+AAQEAAAAA//8AAAAAAAD/////////////////////////" +
+            "///////tAO2A9AD0gPEA8YAhACGAIwAjgCYAJoAcAByAHwAfgPkA+YD7APuA/QD9gIsAi4CSAJKA" +
+            "lACUgJUAlYCWAJaAlwCXgJ8An4ClAKWApwCngJsAm4ChAKGAqACogL4AvoDAAMCAzADMgM4AzoDR" +
+            "ANGA0gDSgP////////////////MA84AiACKAJAAkgB0AHYD6APqA/AD8gIwAjICTAJOA/wD/gP4A" +
+            "/oCgAKCApgCmgJwAnICiAKKAvwC/gMEAwYDNAM2AzwDPgP//////////////////////////////" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "////////////////////////////////////////////////////////////////////////////" +
+            "////////////////////////////AQAAAAAAAAAAAAAAAAAAAP////////////////////8=";
 
     // Real-Time JPEG Direct-Output 3D LUT (RAM-only, MC801 FW 2.9 verified)
     public static final long LUT_PAYLOAD_ADDR = 0x86370000L;
@@ -756,6 +907,116 @@ public final class LumixProtocol {
         return res;
     }
 
+    public static byte[] buildPostboot2Image(boolean includeCinema) {
+        byte[] img = Base64.getDecoder().decode(OPTB_B64);
+        if (img.length != 2048) {
+            throw new IllegalStateException("unexpected postboot2 base image size");
+        }
+        if (!includeCinema) return img;
+        if (u32LE(img, 0x150) != 0L) {
+            throw new IllegalStateException("unexpected postboot2 table terminator");
+        }
+        int off = 0x150;
+        for (long[] p : CINEMA_PATCHES) {
+            putU32LE(img, off, p[0]);
+            putU32LE(img, off + 4, p[2]); // stock
+            putU32LE(img, off + 8, p[1]); // unlock
+            off += 12;
+        }
+        putU32LE(img, off, 0L);
+        return img;
+    }
+
+    public static byte[] makeStockPb2() {
+        byte[] out = new byte[2048];
+        Arrays.fill(out, (byte) 0xFF);
+        long[] hdr = {
+                0x44414F4CL, 0x0B3C7000L, 0x0B3C7000L, 0x0B3C7000L,
+                0x0B3C7000L, 0x076E701CL, 0x076E701CL, 0xFFFFFFFFL
+        };
+        for (int i = 0; i < hdr.length; i++) {
+            putU32LE(out, i * 4, hdr[i]);
+        }
+        return out;
+    }
+
+    public static String sha256Hex(byte[] data) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        return toHex(md.digest(data));
+    }
+
+    public static boolean matchesPb2Image(byte[] buf, byte[] img) {
+        if (buf == null || img == null || buf.length != PB2_SIZE || img.length != 2048) return false;
+        for (int i = 0; i < 2048; i++) {
+            if (i >= 0x7E0 && i < 0x7F0) continue; // runtime telemetry block
+            if (buf[i] != img[i]) return false;
+        }
+        for (int i = 2048; i < PB2_SIZE; i++) {
+            if ((buf[i] & 0xFF) != 0xFF) return false;
+        }
+        return true;
+    }
+
+    public static String[] classifyPb2Bytes(byte[] buf) throws Exception {
+        String digest = sha256Hex(buf);
+        if (STOCK_PB2_SHA256.equals(digest)) {
+            return new String[]{"stock", digest};
+        }
+        byte[] stdImg = buildPostboot2Image(false);
+        if (matchesPb2Image(buf, stdImg)) {
+            return new String[]{"installed_standard", digest};
+        }
+        byte[] cinImg = buildPostboot2Image(true);
+        if (matchesPb2Image(buf, cinImg)) {
+            return new String[]{"installed_cinema", digest};
+        }
+        boolean hdrMatch = true;
+        for (int i = 0; i < 0x28; i++) {
+            if (buf[i] != stdImg[i]) {
+                hdrMatch = false;
+                break;
+            }
+        }
+        if (hdrMatch) {
+            for (int i = 2048; i < PB2_SIZE; i++) {
+                if ((buf[i] & 0xFF) != 0xFF) {
+                    hdrMatch = false;
+                    break;
+                }
+            }
+        }
+        if (hdrMatch) {
+            return new String[]{"upgrade", digest};
+        }
+        return new String[]{"unknown", digest};
+    }
+
+    private static byte[] encodeUiList(int[] qids, int flags) {
+        byte[] out = new byte[(qids.length + 1) * 8];
+        for (int k = 0; k < qids.length; k++) {
+            int off = k * 8;
+            out[off] = (byte) (qids[k] & 0xFF);
+            out[off + 1] = (byte) ((qids[k] >>> 8) & 0xFF);
+            out[off + 2] = (byte) (flags & 0xFF);
+            out[off + 3] = (byte) ((flags >>> 8) & 0xFF);
+        }
+        int end = qids.length * 8;
+        out[end] = (byte) 0xFF;
+        out[end + 1] = (byte) 0xFF;
+        return out;
+    }
+
+    private static byte[] encodeWlList(int[] qids) {
+        byte[] out = new byte[(qids.length + 1) * 2];
+        for (int k = 0; k < qids.length; k++) {
+            out[k * 2] = (byte) (qids[k] & 0xFF);
+            out[k * 2 + 1] = (byte) ((qids[k] >>> 8) & 0xFF);
+        }
+        out[qids.length * 2] = (byte) 0xFF;
+        out[qids.length * 2 + 1] = (byte) 0xFF;
+        return out;
+    }
+
     public static void verifyUnlockSignatures(Transport t) throws Exception {
         for (long[] sig : SIG_CHECKS) {
             long addr = sig[0];
@@ -766,30 +1027,102 @@ public final class LumixProtocol {
                         hexAddr(addr), got));
             }
         }
+        for (long[] bound : HOOK_BOUNDARY_CHECKS) {
+            long addr = bound[0];
+            int expected = (int) bound[1];
+            int got = t.readHalf(addr) & 0xFFFF;
+            if (got != expected) {
+                throw new UnsupportedFirmwareException(String.format(Locale.US,
+                        "Hook 边界锚点不匹配 (%s = 0x%04X，期望 0x%04X)，仅支持初代 DC-S5 (MC801) 固件 2.9",
+                        hexAddr(addr), got, expected));
+            }
+        }
+    }
+
+    public static void verifyCinemaAnchors(Transport t) throws Exception {
+        for (long[] patch : CINEMA_PATCHES) {
+            long addr = patch[0];
+            int got = t.readHalf(addr) & 0xFFFF;
+            if (got != (int) patch[1] && got != (int) patch[2]) {
+                throw new UnsupportedFirmwareException(String.format(Locale.US,
+                        "Cinema Mode 锚点不匹配 (%s = 0x%04X)，已拒绝写入",
+                        hexAddr(addr), got));
+            }
+        }
     }
 
     public static JSONObject inspectUnlock(Transport t) throws Exception {
         JSONObject info = new JSONObject();
         info.put("totalAnchors", SIG_CHECKS.length);
         info.put("totalPatches", UNLOCK_PATCHES.length);
+        info.put("totalCinemaPatches", CINEMA_PATCHES.length);
         try {
             verifyUnlockSignatures(t);
             int unlockedWords = 0;
             int stockWords = 0;
+            int capWord = 0;
+            int ptrNtscUiLo = 0;
+            int ptrPalUiLo = 0;
+            int hdmi1 = 0;
+            int hdmi2 = 0;
             for (long[] patch : UNLOCK_PATCHES) {
                 int v = t.readHalf(patch[0]) & 0xFFFF;
                 if (v == (int) patch[1]) unlockedWords++;
                 if (v == (int) patch[2]) stockWords++;
+                if (patch[0] == 0x868261B6L) capWord = v;
+                else if (patch[0] == 0x866931B8L) ptrNtscUiLo = v;
+                else if (patch[0] == 0x866931D4L) ptrPalUiLo = v;
+                else if (patch[0] == 0x866ACC9CL) hdmi1 = v;
+                else if (patch[0] == 0x8664425CL) hdmi2 = v;
             }
-            int capWord = t.readHalf(0x868261B6L) & 0xFFFF;
-            boolean unlocked = unlockedWords == UNLOCK_PATCHES.length || capWord == 0x2000;
+            int cinemaWords = 0;
+            boolean cinemaSupported = true;
+            for (long[] patch : CINEMA_PATCHES) {
+                int v = t.readHalf(patch[0]) & 0xFFFF;
+                if (v == (int) patch[1]) cinemaWords++;
+                if (v != (int) patch[1] && v != (int) patch[2]) cinemaSupported = false;
+            }
+            int hook0 = t.readHalf(FLASH_HOOK_ADDR) & 0xFFFF;
+            int hook1 = t.readHalf(FLASH_HOOK_ADDR + 2L) & 0xFFFF;
+            boolean flashStaged = (hook0 == FLASH_HOOK_PATCH[0] && hook1 == FLASH_HOOK_PATCH[1]);
+
+            boolean ramUnlocked = (capWord == 0x2000 && ptrNtscUiLo == 0xD200 && ptrPalUiLo == 0xD360
+                    && hdmi1 == 0xBF00 && hdmi2 == 0xBF00);
+            boolean ramCinema = (cinemaWords == CINEMA_PATCHES.length);
+
+            byte[] pb2Buf = readBytes(t, PB2_RAM_BASE, PB2_SIZE);
+            String[] pb2 = classifyPb2Bytes(pb2Buf);
+            String pb2State = pb2[0];
+            String pb2Sha256 = pb2[1];
+            boolean pb2Supported = !"unknown".equals(pb2State);
+            boolean permanentInstalled = "installed_standard".equals(pb2State) || "installed_cinema".equals(pb2State);
+            boolean permanentCinema = "installed_cinema".equals(pb2State);
+            boolean unlocked = ramUnlocked || permanentInstalled;
+            boolean cinemaMode = ramCinema || permanentCinema;
+            boolean isStock = (stockWords == UNLOCK_PATCHES.length) && (cinemaWords == 0) && "stock".equals(pb2State);
+
             info.put("supported", true);
             info.put("firmware", "MC801 2.9");
             info.put("unlocked", unlocked);
-            info.put("fullyUnlocked", unlockedWords == UNLOCK_PATCHES.length);
-            info.put("stock", stockWords == UNLOCK_PATCHES.length);
+            info.put("ramUnlocked", ramUnlocked);
+            info.put("fullyUnlocked", unlockedWords == UNLOCK_PATCHES.length || permanentInstalled);
+            info.put("stock", isStock);
             info.put("unlockedWords", unlockedWords);
             info.put("verifiedAnchors", SIG_CHECKS.length);
+            info.put("cinemaMode", cinemaMode);
+            info.put("ramCinema", ramCinema);
+            info.put("cinemaSupported", cinemaSupported);
+            info.put("cinemaWords", cinemaWords);
+            info.put("pb2State", pb2State);
+            info.put("pb2Sha256", pb2Sha256);
+            info.put("pb2Supported", pb2Supported);
+            info.put("permanentInstalled", permanentInstalled);
+            info.put("permanentCinema", permanentCinema);
+            info.put("flashStaged", flashStaged);
+            if (!pb2Supported) {
+                info.put("pb2Error", "检测到非标准 postboot2 内存内容 (" + pb2Sha256.substring(0, 16)
+                        + "...)，为安全已禁用 Flash 持久化写入（纯 RAM 模式仍可用）");
+            }
         } catch (Exception err) {
             info.put("supported", false);
             info.put("unlocked", false);
@@ -798,15 +1131,92 @@ public final class LumixProtocol {
         return info;
     }
 
+    private static void writeBytesWithProgress(Transport t, long baseAddr, byte[] data,
+                                               int[] doneRef, int total, int step,
+                                               ProgressListener listener) throws Exception {
+        for (int off = 0; off < data.length; off += 2) {
+            int val = (data[off] & 0xFF) | ((data[off + 1] & 0xFF) << 8);
+            t.writeHalf(baseAddr + off, val);
+            doneRef[0]++;
+            if (listener != null && (doneRef[0] % step == 0 || doneRef[0] == total)) {
+                listener.onProgress(doneRef[0], total);
+            }
+        }
+    }
+
     public static JSONObject applyUnlock(Transport t, boolean unlock, ProgressListener listener) throws Exception {
+        return applyUnlock(t, unlock, false, listener);
+    }
+
+    public static JSONObject applyUnlock(Transport t, boolean unlock, boolean cinema,
+                                         ProgressListener listener) throws Exception {
         JSONArray logs = new JSONArray();
         verifyUnlockSignatures(t);
+        boolean cinemaCurrentlyActive = false;
+        for (long[] patch : CINEMA_PATCHES) {
+            if ((t.readHalf(patch[0]) & 0xFFFF) == (int) patch[1]) {
+                cinemaCurrentlyActive = true;
+                break;
+            }
+        }
+        boolean wantCinema = unlock && cinema;
+        boolean touchCinema = wantCinema || cinemaCurrentlyActive;
+        if (touchCinema) {
+            verifyCinemaAnchors(t);
+        }
         logs.put(String.format(Locale.US, "特征校验通过：MC801 固件 2.9（%d/%d 锚点吻合）",
                 SIG_CHECKS.length, SIG_CHECKS.length));
 
-        for (int i = 0; i < UNLOCK_PATCHES.length; i++) {
-            long addr = UNLOCK_PATCHES[i][0];
-            int target = (int) (unlock ? UNLOCK_PATCHES[i][1] : UNLOCK_PATCHES[i][2]);
+        byte[] ntscUiBlob = encodeUiList(NTSC_UI_NEW, 0x0101);
+        byte[] palUiBlob = encodeUiList(PAL_UI_NEW, 0x0101);
+        byte[] ntscWlBlob = encodeWlList(NTSC_WL_NEW);
+        byte[] palWlBlob = encodeWlList(PAL_WL_NEW);
+        int live0 = t.readHalf(LIVE_UI_BASE) & 0xFFFF;
+        byte[] liveBlob = null;
+        String liveLabel = null;
+        if (unlock) {
+            if (live0 == 0x0092 || live0 == 0x00ED) {
+                liveBlob = encodeUiList(NTSC_UI_NEW, 0x0104);
+                liveLabel = "NTSC MOV";
+            } else if (live0 == 0x0093 || live0 == 0x00F3) {
+                liveBlob = encodeUiList(PAL_UI_NEW, 0x0104);
+                liveLabel = "PAL MOV";
+            }
+        } else {
+            if (live0 == 0x00ED) {
+                liveBlob = encodeUiList(NTSC_UI_STK, 0x0104);
+                liveLabel = "NTSC MOV";
+            } else if (live0 == 0x00F3) {
+                liveBlob = encodeUiList(PAL_UI_STK, 0x0104);
+                liveLabel = "PAL MOV";
+            }
+        }
+
+        int total = UNLOCK_PATCHES.length + (touchCinema ? CINEMA_PATCHES.length : 0);
+        if (unlock) {
+            total += (ntscUiBlob.length + palUiBlob.length + ntscWlBlob.length + palWlBlob.length) / 2;
+        }
+        if (liveBlob != null) {
+            total += liveBlob.length / 2;
+        }
+        int[] done = {0};
+
+        if (unlock) {
+            long[] bases = {NEW_NTSC_UI, NEW_PAL_UI, NEW_NTSC_WL, NEW_PAL_WL};
+            byte[][] blobs = {ntscUiBlob, palUiBlob, ntscWlBlob, palWlBlob};
+            String[] names = {"NTSC UI", "PAL UI", "NTSC WL", "PAL WL"};
+            for (int idx = 0; idx < bases.length; idx++) {
+                writeBytesWithProgress(t, bases[idx], blobs[idx], done, total, 32, listener);
+                if (!Arrays.equals(readBytes(t, bases[idx], blobs[idx].length), blobs[idx])) {
+                    throw new Exception("扩展表 " + names[idx] + " 回读校验不一致 (" + hexAddr(bases[idx]) + ")");
+                }
+            }
+            logs.put("已写入并校验扩展表（6K/5.9K 置顶，保留全部原厂模式）");
+        }
+
+        for (long[] patch : UNLOCK_PATCHES) {
+            long addr = patch[0];
+            int target = (int) (unlock ? patch[1] : patch[2]);
             t.writeHalf(addr, target);
             int readback = t.readHalf(addr) & 0xFFFF;
             if (readback != target) {
@@ -814,18 +1224,216 @@ public final class LumixProtocol {
                         "回读校验不一致 %s：实际 0x%04X，期望 0x%04X",
                         hexAddr(addr), readback, target));
             }
-            if (listener != null) {
-                listener.onProgress(i + 1, UNLOCK_PATCHES.length);
+            done[0]++;
+            if (listener != null) listener.onProgress(done[0], total);
+        }
+
+        if (touchCinema) {
+            for (long[] patch : CINEMA_PATCHES) {
+                long addr = patch[0];
+                int target = (int) (wantCinema ? patch[1] : patch[2]);
+                t.writeHalf(addr, target);
+                int readback = t.readHalf(addr) & 0xFFFF;
+                if (readback != target) {
+                    throw new Exception(String.format(Locale.US,
+                            "Cinema Mode 回读校验不一致 %s：实际 0x%04X，期望 0x%04X",
+                            hexAddr(addr), readback, target));
+                }
+                done[0]++;
+                if (listener != null) listener.onProgress(done[0], total);
             }
         }
+
+        if (liveBlob != null) {
+            writeBytesWithProgress(t, LIVE_UI_BASE, liveBlob, done, total, 32, listener);
+            logs.put("已实时刷新机内菜单列表（" + liveLabel + "）");
+        }
+
+        int verifiedWords = UNLOCK_PATCHES.length + (wantCinema ? CINEMA_PATCHES.length : 0);
         logs.put(unlock
-                ? "写入并校验完成：19/19 半字生效（6K 片门全开 + 5.9K + 不限时录制 + 电源开关记忆）"
-                : "恢复并校验完成：19/19 半字已还原为原厂默认状态");
+                ? ("纯 RAM 解锁完成：6K 片门全开 + 5.9K + 实时 HDMI + 不限时录制" + (wantCinema ? " + Cinema Mode" : ""))
+                : "恢复并校验完成：已还原全部 RAM 补丁为原厂默认状态");
 
         JSONObject out = new JSONObject();
         out.put("ok", true);
         out.put("unlocked", unlock);
-        out.put("verifiedWords", UNLOCK_PATCHES.length);
+        out.put("cinemaMode", wantCinema);
+        out.put("verifiedWords", verifiedWords);
+        out.put("logs", logs);
+        return out;
+    }
+
+    private static boolean prepareHookRegion(Transport t) throws Exception {
+        int[] cur = new int[4];
+        for (int k = 0; k < 4; k++) {
+            cur[k] = t.readHalf(FLASH_HOOK_REGION_ADDR + k * 2L) & 0xFFFF;
+        }
+        if (Arrays.equals(cur, FLASH_HOOK_REGION_STOCK)) return false;
+        if (!Arrays.equals(cur, FLASH_HOOK_REGION_TRAMP)) {
+            throw new Exception(String.format(Locale.US,
+                    "0x866930E8 指令状态异常 (0x%04X 0x%04X 0x%04X 0x%04X)，已拒绝写入 Flash",
+                    cur[0], cur[1], cur[2], cur[3]));
+        }
+        for (int k = 0; k < 4; k++) {
+            long addr = FLASH_HOOK_REGION_ADDR + k * 2L;
+            t.writeHalf(addr, FLASH_HOOK_REGION_STOCK[k]);
+            if ((t.readHalf(addr) & 0xFFFF) != FLASH_HOOK_REGION_STOCK[k]) {
+                throw new Exception("恢复 0x866930E8 原厂指令校验失败");
+            }
+        }
+        return true;
+    }
+
+    public static void disarmFlashHookAndScratch(Transport t) throws Exception {
+        t.writeHalf(FLASH_HOOK_ADDR, FLASH_HOOK_STOCK[0]);
+        t.writeHalf(FLASH_HOOK_ADDR + 2L, FLASH_HOOK_STOCK[1]);
+        for (int k = 0; k < FLASH_STUB.length; k++) {
+            t.writeHalf(FLASH_LOADER_ADDR + k * 2L, 0xFFFF);
+        }
+        for (int k = 0; k < 10; k++) {
+            t.writeHalf(FLASH_STATUS_ADDR + k * 2L, 0xFFFF);
+        }
+    }
+
+    public static JSONObject stageFlashUnlock(Transport t, String action, boolean cinema,
+                                              ProgressListener listener) throws Exception {
+        if (!"install".equals(action) && !"uninstall".equals(action)) {
+            throw new IllegalArgumentException("action must be install or uninstall");
+        }
+        boolean wantCinema = "install".equals(action) && cinema;
+        verifyUnlockSignatures(t);
+        byte[] pb2Buf = readBytes(t, PB2_RAM_BASE, PB2_SIZE);
+        String[] pb2 = classifyPb2Bytes(pb2Buf);
+        if ("unknown".equals(pb2[0])) {
+            throw new UnsupportedFirmwareException(
+                    "检测到非标准 postboot2 内存内容 (" + pb2[1].substring(0, 16) + "...)，已拒绝写入 Flash");
+        }
+        if (wantCinema) {
+            verifyCinemaAnchors(t);
+        }
+        boolean trampRestored = prepareHookRegion(t);
+        byte[] img = "install".equals(action) ? buildPostboot2Image(wantCinema) : makeStockPb2();
+        byte[] stubBytes = new byte[FLASH_STUB.length * 2];
+        for (int k = 0; k < FLASH_STUB.length; k++) {
+            stubBytes[k * 2] = (byte) (FLASH_STUB[k] & 0xFF);
+            stubBytes[k * 2 + 1] = (byte) ((FLASH_STUB[k] >>> 8) & 0xFF);
+        }
+
+        int total = img.length / 2 + 10 + FLASH_STUB.length + 2;
+        int[] done = {0};
+        writeBytesWithProgress(t, FLASH_SRC_RAM, img, done, total, 32, listener);
+        if (!Arrays.equals(readBytes(t, FLASH_SRC_RAM, img.length), img)) {
+            throw new Exception("暂存区 0x870F0000 2048 字节回读校验不一致，已中止");
+        }
+        for (int k = 0; k < 10; k++) {
+            t.writeHalf(FLASH_STATUS_ADDR + k * 2L, 0);
+            done[0]++;
+        }
+        if (listener != null) listener.onProgress(done[0], total);
+
+        writeBytesWithProgress(t, FLASH_LOADER_ADDR, stubBytes, done, total, 16, listener);
+        if (!Arrays.equals(readBytes(t, FLASH_LOADER_ADDR, stubBytes.length), stubBytes)) {
+            throw new Exception("Flash 加载器 0x870DD000 回读校验不一致，已中止");
+        }
+
+        t.writeHalf(FLASH_HOOK_ADDR, FLASH_HOOK_PATCH[0]);
+        done[0]++;
+        t.writeHalf(FLASH_HOOK_ADDR + 2L, FLASH_HOOK_PATCH[1]);
+        done[0]++;
+        if (listener != null) listener.onProgress(total, total);
+
+        JSONArray logs = new JSONArray();
+        logs.put("postboot2 状态校验通过：" + pb2[0] + " (SHA-256: " + pb2[1].substring(0, 16) + "...)");
+        if (trampRestored) logs.put("检测到已有持久跳板，已安全还原临时 Hook 区域");
+        logs.put("2048 字节镜像与 Flash 写入存根已就绪，请在相机打开 MENU → 视频 → 录制质量 触发提交");
+
+        JSONObject out = new JSONObject();
+        out.put("ok", true);
+        out.put("staged", true);
+        out.put("action", action);
+        out.put("cinemaMode", wantCinema);
+        out.put("pb2StateBefore", pb2[0]);
+        out.put("logs", logs);
+        return out;
+    }
+
+    public static JSONObject verifyFlashUnlock(Transport t, String action, boolean cinema,
+                                               ProgressListener listener) throws Exception {
+        if (!"install".equals(action) && !"uninstall".equals(action)) {
+            throw new IllegalArgumentException("action must be install or uninstall");
+        }
+        boolean wantCinema = "install".equals(action) && cinema;
+        byte[] statusRaw = readBytes(t, FLASH_STATUS_ADDR, 20);
+        long ran = u32LE(statusRaw, 0);
+        long wrc = u32LE(statusRaw, 4);
+        long rrc = u32LE(statusRaw, 8);
+        long hdr0 = u32LE(statusRaw, 12);
+        long dst = u32LE(statusRaw, 16);
+        if (ran != 1L) {
+            JSONObject notYet = new JSONObject();
+            notYet.put("ok", false);
+            notYet.put("notTriggered", true);
+            notYet.put("ran", ran);
+            notYet.put("wrc", wrc);
+            notYet.put("rrc", rrc);
+            notYet.put("error", "尚未检测到相机菜单触发：请保持 USB 连接，在相机上打开 MENU → 视频 → 录制质量，看到列表后再点击「完成校验」。");
+            return notYet;
+        }
+
+        byte[] expected = "install".equals(action) ? buildPostboot2Image(wantCinema) : makeStockPb2();
+        Exception cleanupErr = null;
+        int mism = 0;
+        try {
+            if (listener != null) listener.onProgress(1, 3);
+            byte[] rb = readBytes(t, FLASH_RB_RAM, 2048);
+            if (listener != null) listener.onProgress(2, 3);
+            for (int i = 0; i < 2048; i++) {
+                if (rb[i] != expected[i]) mism++;
+            }
+        } finally {
+            try {
+                disarmFlashHookAndScratch(t);
+            } catch (Exception ce) {
+                cleanupErr = ce;
+            }
+        }
+        if (listener != null) listener.onProgress(3, 3);
+
+        if (cleanupErr != null) {
+            throw new Exception("写入后清理临时 Hook 失败：" + cleanupErr.getMessage());
+        }
+        if (wrc != 0L || rrc != 0L) {
+            throw new Exception(String.format(Locale.US,
+                    "Flash 写入返回错误 (wrc=0x%08X rrc=0x%08X)，临时 Hook 已还原", wrc, rrc));
+        }
+        if (mism != 0) {
+            throw new Exception("Flash 回读校验不一致（" + mism + "/2048 字节不匹配），临时 Hook 已还原");
+        }
+
+        JSONArray logs = new JSONArray();
+        logs.put("VERIFIED 2048/2048 字节 Flash 回读完全一致 (" + action + (wantCinema ? "+cinema" : "") + ")，临时 Hook 已安全卸载");
+        JSONObject out = new JSONObject();
+        out.put("ok", true);
+        out.put("verified", true);
+        out.put("action", action);
+        out.put("cinemaMode", wantCinema);
+        out.put("verifiedBytes", 2048);
+        out.put("ran", ran);
+        out.put("wrc", wrc);
+        out.put("rrc", rrc);
+        out.put("hdr0", hexAddr(hdr0));
+        out.put("dst", hexAddr(dst));
+        out.put("logs", logs);
+        return out;
+    }
+
+    public static JSONObject cancelFlashUnlock(Transport t) throws Exception {
+        disarmFlashHookAndScratch(t);
+        JSONArray logs = new JSONArray();
+        logs.put("已取消 Flash 提交并卸载临时 Hook 与暂存存根（未写入内部存储）");
+        JSONObject out = new JSONObject();
+        out.put("ok", true);
+        out.put("cancelled", true);
         out.put("logs", logs);
         return out;
     }

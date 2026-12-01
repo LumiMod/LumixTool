@@ -79,7 +79,8 @@ class Runtime {
     Object.assign(this, { configPath, legacyConfigPath, scriptPath, bundledPython, mock, onProgress, platform });
     this.python = null;
     this.mockState = {
-      scenario: 'connected', failNext: false, custom: false, unlock: false,
+      scenario: 'connected', failNext: false, custom: false,
+      unlock: false, cinema: false, pb2State: 'stock', flashStaged: false,
       lut: { enabled: false, mode: 'stock', playbackFix: false },
       updateBypass: false,
       driverScenario: 'ok', driverResult: 'success',
@@ -372,10 +373,20 @@ class Runtime {
     };
   }
 
-  // Open-gate unlock is 19 RAM halfwords. The backend verifies 13 firmware
-  // anchors before its first write, so unsupported bodies are refused untouched.
-  async setUnlock(enable) {
-    if (typeof enable !== 'boolean') return { ok: false, error: '解锁参数无效。' };
+  // Open-gate v1.5/v1.7 RAM unlock: expanded top-of-menu tables + live HDMI +
+  // unlimited recording + optional Cinema Mode (Zero V-Log NR & Sharpening).
+  async setUnlock(input) {
+    let enable;
+    let cinema = false;
+    if (typeof input === 'boolean') {
+      enable = input;
+    } else if (input && typeof input === 'object' && typeof input.enable === 'boolean') {
+      enable = input.enable;
+      cinema = input.cinema === true;
+    } else {
+      return { ok: false, error: '解锁参数无效。' };
+    }
+    const wantCinema = enable && cinema;
     if (this.mock) {
       if (this.mockState.scenario === 'unverified') {
         return { ok: false, supported: false, error: '固件特征不匹配，仅支持初代 DC-S5 (MC801) 官方固件 2.9' };
@@ -384,23 +395,107 @@ class Runtime {
         return { ok: false, error: '模拟设备未就绪，请先连接相机。' };
       }
       this.progressPhase = enable ? 'unlock' : 'lock';
+      const total = wantCinema ? 23 : 11;
       try {
-        for (let step = 1; step <= 19; step++) {
-          await new Promise(resolve => setTimeout(resolve, 80));
-          this.emitProgress({ done: step, total: 19 });
+        for (let step = 1; step <= total; step++) {
+          await new Promise(resolve => setTimeout(resolve, 40));
+          this.emitProgress({ done: step, total });
         }
         this.mockState.unlock = enable;
+        this.mockState.cinema = wantCinema;
         return {
-          ok: true, unlocked: enable, verifiedWords: 19,
+          ok: true,
+          unlocked: enable,
+          cinemaMode: wantCinema,
+          verifiedWords: total,
           logs: [enable
-            ? '写入并校验完成：19/19 半字生效（6K 片门全开 + 5.9K + 不限时录制 + 电源开关记忆）'
-            : '恢复并校验完成：19/19 半字已还原为原厂默认状态'],
+            ? `纯 RAM 解锁完成：6K 片门全开 + 5.9K + 实时 HDMI + 不限时录制${wantCinema ? ' + Cinema Mode' : ''}`
+            : '恢复并校验完成：已还原全部 RAM 补丁为原厂默认状态'],
         };
       } finally { this.progressPhase = null; }
     }
     if (this.platform !== 'win32') return { ok: false, error: '实机解锁需要 Windows WinUSB 环境。' };
     this.progressPhase = enable ? 'unlock' : 'lock';
-    try { return await this.run(['set-unlock', enable ? '1' : '0']); }
+    try { return await this.run(['set-unlock', enable ? '1' : '0', wantCinema ? '1' : '0']); }
+    finally { this.progressPhase = null; }
+  }
+
+  async stageFlashUnlock({ action, cinema = false } = {}) {
+    if (action !== 'install' && action !== 'uninstall') {
+      return { ok: false, error: 'Flash 持久化操作参数无效。' };
+    }
+    const wantCinema = action === 'install' && cinema === true;
+    if (this.mock) {
+      if (this.mockState.scenario === 'unverified') {
+        return { ok: false, supported: false, error: '固件特征不匹配，仅支持初代 DC-S5 (MC801) 官方固件 2.9' };
+      }
+      if (!['connected', 'region-not-free'].includes(this.mockState.scenario)) {
+        return { ok: false, error: '模拟设备未就绪，请先连接相机。' };
+      }
+      if (this.mockState.pb2State === 'unknown') {
+        return { ok: false, error: '检测到非标准 postboot2 内存内容，已拒绝写入 Flash。' };
+      }
+      this.progressPhase = 'flash-stage';
+      try {
+        for (let step = 1; step <= 16; step++) {
+          await new Promise(resolve => setTimeout(resolve, 40));
+          this.emitProgress({ done: step, total: 16 });
+        }
+        this.mockState.flashStaged = true;
+        return { ok: true, staged: true, action, cinemaMode: wantCinema, pb2StateBefore: this.mockState.pb2State };
+      } finally { this.progressPhase = null; }
+    }
+    if (this.platform !== 'win32') return { ok: false, error: '实机写入需要 Windows WinUSB 环境。' };
+    this.progressPhase = 'flash-stage';
+    try { return await this.run(['flash-stage', action, wantCinema ? '1' : '0']); }
+    finally { this.progressPhase = null; }
+  }
+
+  async verifyFlashUnlock({ action, cinema = false } = {}) {
+    if (action !== 'install' && action !== 'uninstall') {
+      return { ok: false, error: 'Flash 校验参数无效。' };
+    }
+    const wantCinema = action === 'install' && cinema === true;
+    if (this.mock) {
+      if (this.mockState.scenario === 'unverified') {
+        return { ok: false, supported: false, error: '固件特征不匹配，仅支持初代 DC-S5 (MC801) 官方固件 2.9' };
+      }
+      if (!['connected', 'region-not-free'].includes(this.mockState.scenario)) {
+        return { ok: false, error: '模拟设备未就绪，请先连接相机。' };
+      }
+      this.progressPhase = 'flash-verify';
+      try {
+        for (let step = 1; step <= 3; step++) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+          this.emitProgress({ done: step, total: 3 });
+        }
+        this.mockState.flashStaged = false;
+        this.mockState.pb2State = action === 'install'
+          ? (wantCinema ? 'installed_cinema' : 'installed_standard')
+          : 'stock';
+        return {
+          ok: true,
+          verified: true,
+          action,
+          cinemaMode: wantCinema,
+          verifiedBytes: 2048,
+        };
+      } finally { this.progressPhase = null; }
+    }
+    if (this.platform !== 'win32') return { ok: false, error: '实机校验需要 Windows WinUSB 环境。' };
+    this.progressPhase = 'flash-verify';
+    try { return await this.run(['flash-verify', action, wantCinema ? '1' : '0']); }
+    finally { this.progressPhase = null; }
+  }
+
+  async cancelFlashUnlock() {
+    if (this.mock) {
+      this.mockState.flashStaged = false;
+      return { ok: true, cancelled: true };
+    }
+    if (this.platform !== 'win32') return { ok: false, error: '实机操作需要 Windows WinUSB 环境。' };
+    this.progressPhase = 'flash-cancel';
+    try { return await this.run(['flash-cancel']); }
     finally { this.progressPhase = null; }
   }
 
@@ -630,15 +725,30 @@ class Runtime {
       if (scenario === 'disconnected') return { connected: false };
       if (!this.driver.mockStatus().ok) return { connected: false };
       if (scenario === 'error') return { connected: true, error: '模拟 USB 读取失败：设备被其他程序占用。' };
+      const pb2State = this.mockState.pb2State || 'stock';
+      const permanentInstalled = scenario !== 'unverified' && (pb2State === 'installed_standard' || pb2State === 'installed_cinema');
+      const permanentCinema = scenario !== 'unverified' && pb2State === 'installed_cinema';
+      const ramUnlocked = scenario !== 'unverified' && !!unlock;
+      const ramCinema = scenario !== 'unverified' && !!this.mockState.cinema;
       const unlockInfo = {
-        totalAnchors: 13, totalPatches: 19,
-        verifiedAnchors: scenario === 'unverified' ? 0 : 13,
+        totalAnchors: 47, totalPatches: 11, totalCinemaPatches: 12,
+        verifiedAnchors: scenario === 'unverified' ? 0 : 47,
         supported: scenario !== 'unverified',
         firmware: 'MC801 2.9',
-        unlocked: scenario !== 'unverified' && unlock,
-        fullyUnlocked: scenario !== 'unverified' && unlock,
-        stock: scenario !== 'unverified' && !unlock,
-        unlockedWords: scenario === 'unverified' ? 0 : (unlock ? 19 : 2),
+        unlocked: ramUnlocked || permanentInstalled,
+        ramUnlocked,
+        fullyUnlocked: ramUnlocked || permanentInstalled,
+        stock: scenario !== 'unverified' && !ramUnlocked && !ramCinema && pb2State === 'stock',
+        unlockedWords: scenario === 'unverified' ? 0 : (ramUnlocked ? 11 : 0),
+        cinemaMode: ramCinema || permanentCinema,
+        ramCinema,
+        cinemaSupported: scenario !== 'unverified',
+        cinemaWords: scenario === 'unverified' ? 0 : (ramCinema ? 12 : 0),
+        pb2State: scenario === 'unverified' ? 'unknown' : pb2State,
+        pb2Supported: scenario !== 'unverified' && pb2State !== 'unknown',
+        permanentInstalled,
+        permanentCinema,
+        flashStaged: scenario !== 'unverified' && !!this.mockState.flashStaged,
         ...(scenario === 'unverified' ? { error: '固件特征不匹配，仅支持初代 DC-S5 (MC801) 官方固件 2.9' } : {}),
       };
       const lutState = this.mockState.lut || { enabled: false, mode: 'stock', playbackFix: false };

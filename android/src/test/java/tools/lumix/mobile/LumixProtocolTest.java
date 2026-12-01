@@ -131,41 +131,96 @@ public class LumixProtocolTest {
     }
 
     @Test
-    public void s5UnlockerVerifies13AnchorsAndPatchesAndRestores19Words() throws Exception {
+    public void s5UnlockerV17Verifies47AnchorsPatchesRamCinemaAndFlashPersistence() throws Exception {
         MockCameraTransport cam = new MockCameraTransport(false);
 
         JSONObject before = LumixProtocol.inspectUnlock(cam);
         assertTrue(before.getBoolean("supported"));
         assertFalse(before.getBoolean("unlocked"));
+        assertFalse(before.getBoolean("ramUnlocked"));
+        assertFalse(before.getBoolean("cinemaMode"));
         assertTrue(before.getBoolean("stock"));
+        assertEquals(47, before.getInt("verifiedAnchors"));
+        assertEquals("stock", before.getString("pb2State"));
 
-        // Apply unlock
-        JSONObject unlockRes = LumixProtocol.applyUnlock(cam, true, null);
+        // Apply RAM unlock + Cinema Mode
+        JSONObject unlockRes = LumixProtocol.applyUnlock(cam, true, true, null);
         assertTrue(unlockRes.getBoolean("ok"));
         assertTrue(unlockRes.getBoolean("unlocked"));
-        assertEquals(19, unlockRes.getInt("verifiedWords"));
+        assertTrue(unlockRes.getBoolean("cinemaMode"));
+        assertEquals(23, unlockRes.getInt("verifiedWords"));
         assertEquals(0x2000, cam.readHalf(0x868261B6L));
-        assertEquals(0x00F1, cam.readHalf(0x86F15E90L));
-        assertEquals(0x00ED, cam.readHalf(0x86F15E94L));
-        assertEquals(0x00ED, cam.readHalf(0x08A6846CL));
+        assertEquals(0xBF00, cam.readHalf(0x866ACC9CL));
+        assertEquals(0xBF00, cam.readHalf(0x8664425CL));
+        assertEquals(0x00ED, cam.readHalf(LumixProtocol.NEW_NTSC_UI));
+        assertEquals(0x00F3, cam.readHalf(LumixProtocol.NEW_PAL_UI));
+        assertEquals(0x00ED, cam.readHalf(LumixProtocol.LIVE_UI_BASE));
+        assertEquals(0xE006, cam.readHalf(0x86514FBCL));
 
         JSONObject mid = LumixProtocol.inspectUnlock(cam);
         assertTrue(mid.getBoolean("supported"));
         assertTrue(mid.getBoolean("unlocked"));
+        assertTrue(mid.getBoolean("ramUnlocked"));
+        assertTrue(mid.getBoolean("cinemaMode"));
+        assertTrue(mid.getBoolean("ramCinema"));
         assertTrue(mid.getBoolean("fullyUnlocked"));
 
-        // Restore stock
-        JSONObject restoreRes = LumixProtocol.applyUnlock(cam, false, null);
+        // Restore stock RAM + Cinema Mode
+        JSONObject restoreRes = LumixProtocol.applyUnlock(cam, false, false, null);
         assertTrue(restoreRes.getBoolean("ok"));
         assertFalse(restoreRes.getBoolean("unlocked"));
+        assertFalse(restoreRes.getBoolean("cinemaMode"));
         assertEquals(0x4628, cam.readHalf(0x868261B6L));
-        assertEquals(0x00D1, cam.readHalf(0x86F15E90L));
-        assertEquals(0x00D2, cam.readHalf(0x86F15E94L));
+        assertEquals(0xD1E7, cam.readHalf(0x866ACC9CL));
+        assertEquals(0xD006, cam.readHalf(0x86514FBCL));
+        assertEquals(0x0092, cam.readHalf(LumixProtocol.LIVE_UI_BASE));
+
+        // Flash persistence: stage -> notTriggered -> simulate menu trigger -> verify -> inspect
+        JSONObject staged = LumixProtocol.stageFlashUnlock(cam, "install", true, null);
+        assertTrue(staged.getBoolean("ok"));
+        assertTrue(staged.getBoolean("staged"));
+        assertEquals(LumixProtocol.FLASH_HOOK_PATCH[0], cam.readHalf(LumixProtocol.FLASH_HOOK_ADDR));
+
+        JSONObject notYet = LumixProtocol.verifyFlashUnlock(cam, "install", true, null);
+        assertFalse(notYet.getBoolean("ok"));
+        assertTrue(notYet.getBoolean("notTriggered"));
+        assertEquals(LumixProtocol.FLASH_HOOK_PATCH[0], cam.readHalf(LumixProtocol.FLASH_HOOK_ADDR));
+
+        cam.simulateFlashMenuTrigger();
+        JSONObject verified = LumixProtocol.verifyFlashUnlock(cam, "install", true, null);
+        assertTrue(verified.getBoolean("ok"));
+        assertTrue(verified.getBoolean("verified"));
+        assertEquals(LumixProtocol.FLASH_HOOK_STOCK[0], cam.readHalf(LumixProtocol.FLASH_HOOK_ADDR));
+
+        JSONObject afterFlash = LumixProtocol.inspectUnlock(cam);
+        assertEquals("installed_cinema", afterFlash.getString("pb2State"));
+        assertTrue(afterFlash.getBoolean("permanentInstalled"));
+        assertTrue(afterFlash.getBoolean("permanentCinema"));
+        assertTrue(afterFlash.getBoolean("unlocked"));
+        assertTrue(afterFlash.getBoolean("cinemaMode"));
+
+        // Cancel flow disarms hook cleanly
+        LumixProtocol.stageFlashUnlock(cam, "uninstall", false, null);
+        JSONObject cancelled = LumixProtocol.cancelFlashUnlock(cam);
+        assertTrue(cancelled.getBoolean("ok"));
+        assertEquals(LumixProtocol.FLASH_HOOK_STOCK[0], cam.readHalf(LumixProtocol.FLASH_HOOK_ADDR));
+
+        // Unknown postboot2 refuses Flash write while keeping RAM inspect supported
+        byte[] customPb2 = new byte[2048];
+        java.util.Arrays.fill(customPb2, (byte) 0x33);
+        cam.setPb2Bytes(customPb2);
+        try {
+            LumixProtocol.stageFlashUnlock(cam, "install", false, null);
+            fail("Expected UnsupportedFirmwareException for unknown postboot2");
+        } catch (LumixProtocol.UnsupportedFirmwareException expected) {
+            assertTrue(expected.getMessage().contains("postboot2"));
+        }
 
         // Corrupting one signature anchor must abort unlock before writing any patch word
+        cam.reset();
         cam.writeHalf(0x866B493AL, 0xDEAD);
         try {
-            LumixProtocol.applyUnlock(cam, true, null);
+            LumixProtocol.applyUnlock(cam, true, false, null);
             fail("Expected signature check to abort unlock");
         } catch (LumixProtocol.UnsupportedFirmwareException expected) {
             assertEquals(0x4628, cam.readHalf(0x868261B6L));

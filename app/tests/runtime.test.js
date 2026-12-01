@@ -58,8 +58,10 @@ test('mock defaults to a connected camera and exposes every connection scenario 
   runtime.findPython = () => { throw new Error('mock must not search for Python'); };
   runtime.run = () => { throw new Error('mock must not spawn Python'); };
   assert.deepEqual(await runtime.status(), { connected: true, model: 'DC-S5', body_version: '0x0290', custom: false, verified: true, table_problem: null,
-    unlock: { totalAnchors: 13, totalPatches: 19, verifiedAnchors: 13, supported: true, firmware: 'MC801 2.9',
-      unlocked: false, fullyUnlocked: false, stock: true, unlockedWords: 2 },
+    unlock: { totalAnchors: 47, totalPatches: 11, totalCinemaPatches: 12, verifiedAnchors: 47, supported: true, firmware: 'MC801 2.9',
+      unlocked: false, ramUnlocked: false, fullyUnlocked: false, stock: true, unlockedWords: 0,
+      cinemaMode: false, ramCinema: false, cinemaSupported: true, cinemaWords: 0,
+      pb2State: 'stock', pb2Supported: true, permanentInstalled: false, permanentCinema: false, flashStaged: false },
     lut: { supported: true, firmware: 'MC801 2.9', enabled: false, mode: 'stock', playbackFix: false, viewAssistMonitor: 1, activeLutId: 1 },
     updateBypass: { supported: true, firmware: 'MC801 2.9', switchOn: false, codeState: 'stock', verifyBypassed: false,
       menuCodeUnlocked: false, btnState: 2, menuUnlocked: false, blockingGates: ['USB/服务模式禁止更新标志 (0x88AA0DE4=1)'],

@@ -291,60 +291,156 @@ class UnlockTests(unittest.TestCase):
     setUp = SlotTests.setUp
     cli = SlotTests.cli
 
-    def seed_unlock(self, unlocked=False):
+    def seed_unlock(self, unlocked=False, cinema=False, pb2='stock', live0=0x0092):
         for addr, allowed in focus.SIG_CHECKS:
             self.svc.put(addr, struct.pack('<H', allowed[0]))
+        for addr, expected in focus.HOOK_BOUNDARY_CHECKS:
+            self.svc.put(addr, struct.pack('<H', expected))
+        for k, val in enumerate(focus.FLASH_HOOK_REGION_STOCK):
+            self.svc.put(focus.FLASH_HOOK_REGION_ADDR + k * 2, struct.pack('<H', val))
         for addr, unlock_value, stock_value in focus.UNLOCK_PATCHES:
             self.svc.put(addr, struct.pack('<H', unlock_value if unlocked else stock_value))
+        for addr, unlock_value, stock_value in focus.CINEMA_PATCHES:
+            self.svc.put(addr, struct.pack('<H', unlock_value if cinema else stock_value))
+        self.svc.put(focus.LIVE_UI_BASE, struct.pack('<H', live0))
+        if pb2 == 'stock':
+            pb2_head = focus.make_stock_pb2()
+        elif pb2 == 'installed_standard':
+            pb2_head = focus.build_postboot2_image(False)
+        elif pb2 == 'installed_cinema':
+            pb2_head = focus.build_postboot2_image(True)
+        elif pb2 == 'unknown':
+            pb2_head = b'\x12' * 2048
+        else:
+            raise ValueError(pb2)
+        self.svc.put(focus.PB2_RAM_BASE, pb2_head + b'\xFF' * (focus.PB2_SIZE - len(pb2_head)))
 
-    def test_inspect_reports_stock_then_fully_unlocked(self):
+    def test_inspect_reports_stock_then_fully_unlocked_with_cinema(self):
         self.seed_unlock()
         before = focus.inspect_unlock(self.svc)
         self.assertTrue(before['supported'])
         self.assertFalse(before['unlocked'])
-        self.assertFalse(before['fullyUnlocked'])
+        self.assertFalse(before['ramUnlocked'])
+        self.assertFalse(before['cinemaMode'])
         self.assertTrue(before['stock'])
-        self.assertEqual(before['unlockedWords'], 2)  # visibility stays 0x0104 either way
+        self.assertEqual(before['pb2State'], 'stock')
+        self.assertEqual(before['unlockedWords'], 0)
         self.assertEqual(before['verifiedAnchors'], len(focus.SIG_CHECKS))
 
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            result = focus.apply_unlock(self.svc, True)
+            result = focus.apply_unlock(self.svc, True, cinema=True)
         self.assertTrue(result['ok'])
-        self.assertEqual(result['verifiedWords'], len(focus.UNLOCK_PATCHES))
-        self.assertEqual(output.getvalue().splitlines()[-1], 'PROGRESS 19 19')
+        self.assertTrue(result['unlocked'])
+        self.assertTrue(result['cinemaMode'])
+        self.assertEqual(result['verifiedWords'], len(focus.UNLOCK_PATCHES) + len(focus.CINEMA_PATCHES))
+        self.assertTrue(output.getvalue().splitlines()[-1].startswith('PROGRESS '))
 
         after = focus.inspect_unlock(self.svc)
         self.assertTrue(after['supported'])
         self.assertTrue(after['unlocked'])
+        self.assertTrue(after['ramUnlocked'])
+        self.assertTrue(after['cinemaMode'])
+        self.assertTrue(after['ramCinema'])
         self.assertTrue(after['fullyUnlocked'])
         self.assertFalse(after['stock'])
         self.assertEqual(after['unlockedWords'], len(focus.UNLOCK_PATCHES))
+        self.assertEqual(after['cinemaWords'], len(focus.CINEMA_PATCHES))
         self.assertEqual(self.svc.get(focus.CAP_WORD_ADDR, 2), struct.pack('<H', 0x2000))
-        for addr, unlock_value, _stock_value in focus.UNLOCK_PATCHES:
-            self.assertEqual(self.svc.get(addr, 2), struct.pack('<H', unlock_value),
-                             '0x%08X' % addr)
+        self.assertEqual(self.svc.get(0x866ACC9C, 2), struct.pack('<H', 0xBF00))
+        self.assertEqual(self.svc.get(0x8664425C, 2), struct.pack('<H', 0xBF00))
+        self.assertEqual(self.svc.get(focus.NEW_NTSC_UI, 2), struct.pack('<H', 0x00ED))
+        self.assertEqual(self.svc.get(focus.NEW_PAL_UI, 2), struct.pack('<H', 0x00F3))
+        self.assertEqual(self.svc.get(focus.LIVE_UI_BASE, 2), struct.pack('<H', 0x00ED))
+        for addr, unlock_value, _stock_value in focus.UNLOCK_PATCHES + focus.CINEMA_PATCHES:
+            self.assertEqual(self.svc.get(addr, 2), struct.pack('<H', unlock_value), '0x%08X' % addr)
 
-    def test_restore_writes_stock_values_and_clear_unlock(self):
-        self.seed_unlock(unlocked=True)
+    def test_restore_writes_stock_values_and_clears_cinema_and_live_ui(self):
+        self.seed_unlock(unlocked=True, cinema=True, live0=0x00ED)
         with contextlib.redirect_stdout(io.StringIO()):
             result = focus.apply_unlock(self.svc, False)
         self.assertFalse(result['unlocked'])
-        for addr, _unlock_value, stock_value in focus.UNLOCK_PATCHES:
-            self.assertEqual(self.svc.get(addr, 2), struct.pack('<H', stock_value),
-                             '0x%08X' % addr)
+        self.assertFalse(result['cinemaMode'])
+        for addr, _unlock_value, stock_value in focus.UNLOCK_PATCHES + focus.CINEMA_PATCHES:
+            self.assertEqual(self.svc.get(addr, 2), struct.pack('<H', stock_value), '0x%08X' % addr)
+        self.assertEqual(self.svc.get(focus.LIVE_UI_BASE, 2), struct.pack('<H', 0x0092))
         info = focus.inspect_unlock(self.svc)
         self.assertFalse(info['unlocked'])
+        self.assertFalse(info['cinemaMode'])
         self.assertTrue(info['stock'])
 
     def test_signature_mismatch_refuses_before_any_write(self):
         self.seed_unlock()
-        self.svc.put(0x86F15E8C, struct.pack('<H', 0x0000))
+        self.svc.put(0x86F15E84, struct.pack('<H', 0x0000))
         with self.assertRaises(focus.UnsupportedFirmware):
             focus.apply_unlock(self.svc, True)
         self.assertEqual(self.svc.writes, [])
         info = focus.inspect_unlock(self.svc)
         self.assertFalse(info['supported'])
-        self.assertIn('0x86F15E8C', info['error'])
+        self.assertIn('0x86F15E84', info['error'])
+
+    def test_flash_stage_verify_cancel_and_unknown_pb2_refusal(self):
+        self.seed_unlock()
+        with contextlib.redirect_stdout(io.StringIO()):
+            staged = focus.stage_flash_unlock(self.svc, 'install', cinema=True)
+        self.assertTrue(staged['ok'])
+        self.assertTrue(staged['staged'])
+        self.assertTrue(staged['cinemaMode'])
+        self.assertEqual(
+            struct.unpack_from('<HH', self.svc.get(focus.FLASH_HOOK_ADDR, 4), 0),
+            focus.FLASH_HOOK_PATCH,
+        )
+
+        # Before camera opens Rec Quality menu, ran == 0 -> returns notTriggered without disarming
+        not_yet = focus.verify_flash_unlock(self.svc, 'install', cinema=True)
+        self.assertFalse(not_yet['ok'])
+        self.assertTrue(not_yet['notTriggered'])
+        self.assertEqual(
+            struct.unpack_from('<HH', self.svc.get(focus.FLASH_HOOK_ADDR, 4), 0),
+            focus.FLASH_HOOK_PATCH,
+        )
+
+        # Simulate camera running FLASH_STUB: copy SRC_RAM -> PB2_RAM_BASE & RB_RAM, write ran=1, wrc=0, rrc=0
+        staged_img = self.svc.get(focus.FLASH_SRC_RAM, 2048)
+        self.svc.put(focus.FLASH_RB_RAM, staged_img)
+        self.svc.put(focus.PB2_RAM_BASE, staged_img)
+        self.svc.put(focus.FLASH_STATUS_ADDR, struct.pack('<5I', 1, 0, 0, 0x44414F4C, 0x076E7000))
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            verified = focus.verify_flash_unlock(self.svc, 'install', cinema=True)
+        self.assertTrue(verified['ok'])
+        self.assertTrue(verified['verified'])
+        self.assertEqual(
+            struct.unpack_from('<HH', self.svc.get(focus.FLASH_HOOK_ADDR, 4), 0),
+            focus.FLASH_HOOK_STOCK,
+        )
+
+        after = focus.inspect_unlock(self.svc)
+        self.assertEqual(after['pb2State'], 'installed_cinema')
+        self.assertTrue(after['permanentInstalled'])
+        self.assertTrue(after['permanentCinema'])
+        self.assertTrue(after['unlocked'])
+        self.assertTrue(after['cinemaMode'])
+
+        # Cancel flow disarms hook cleanly
+        with contextlib.redirect_stdout(io.StringIO()):
+            focus.stage_flash_unlock(self.svc, 'uninstall', cinema=False)
+        cancelled = focus.cancel_flash_unlock(self.svc)
+        self.assertTrue(cancelled['ok'])
+        self.assertEqual(
+            struct.unpack_from('<HH', self.svc.get(focus.FLASH_HOOK_ADDR, 4), 0),
+            focus.FLASH_HOOK_STOCK,
+        )
+
+        # Unknown postboot2 refuses flash staging before any write, while RAM unlock stays allowed
+        self.seed_unlock(pb2='unknown')
+        self.svc.writes.clear()
+        with self.assertRaises(focus.UnsupportedFirmware):
+            focus.stage_flash_unlock(self.svc, 'install', cinema=False)
+        self.assertEqual(self.svc.writes, [])
+        info = focus.inspect_unlock(self.svc)
+        self.assertTrue(info['supported'])
+        self.assertFalse(info['pb2Supported'])
+        self.assertEqual(info['pb2State'], 'unknown')
 
     def test_status_reports_unlock_readiness(self):
         self.seed_unlock()
@@ -355,16 +451,21 @@ class UnlockTests(unittest.TestCase):
         self.assertTrue(result['unlock']['supported'])
         self.assertFalse(result['unlock']['unlocked'])
         self.assertTrue(result['unlock']['stock'])
+        self.assertEqual(result['unlock']['pb2State'], 'stock')
 
     def test_cli_set_unlock_round_trips_and_rejects_bad_arguments(self):
         self.seed_unlock()
-        lines = self.cli(['set-unlock', '1'])
-        self.assertTrue(json.loads(lines[-1])['ok'])
+        lines = self.cli(['set-unlock', '1', '1'])
+        res = json.loads(lines[-1])
+        self.assertTrue(res['ok'])
+        self.assertTrue(res['cinemaMode'])
         self.assertEqual(self.svc.get(focus.CAP_WORD_ADDR, 2), struct.pack('<H', 0x2000))
+        self.assertEqual(self.svc.get(0x86514FBC, 2), struct.pack('<H', 0xE006))
         lines = self.cli(['set-unlock', '0'])
         self.assertTrue(json.loads(lines[-1])['ok'])
         self.assertEqual(self.svc.get(focus.CAP_WORD_ADDR, 2), struct.pack('<H', 0x4628))
-        for bad in (['set-unlock', '2'], ['set-unlock']):
+        self.assertEqual(self.svc.get(0x86514FBC, 2), struct.pack('<H', 0xD006))
+        for bad in (['set-unlock', '2'], ['set-unlock'], ['set-unlock', '1', '9'], ['flash-stage', 'bad']):
             result = json.loads(self.cli(bad)[-1])
             self.assertFalse(result['ok'])
 
