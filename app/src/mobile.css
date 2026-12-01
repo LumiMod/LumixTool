@@ -845,9 +845,6 @@ html, body {
   from { opacity: 0.7; transform: translateY(3px); }
   to { opacity: 1; transform: none; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .mobile-content, .model-sheet { animation: none; }
-}
 @media (max-width: 360px) {
   .mobile-content { padding: 8px 14px 32px; }
   .mobile-bar { padding: 0 14px; }
@@ -1098,4 +1095,8 @@ html, body {
   font-size: 12px;
   line-height: 1.5;
   text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-content, .model-sheet { animation: none; }
 }

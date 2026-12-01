@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
@@ -94,10 +95,16 @@ test('camera model registry and home switchers render cleanly on both desktop (e
       ),
     );
     assert.match(sheetZh, /id="cameraModelSheet"/);
+    assert.match(sheetZh, /tabindex="-1"/);
     assert.match(sheetZh, /data-camera-model="dc-s5"/);
     assert.match(sheetZh, /aria-checked="true"/);
     assert.match(sheetZh, /选择相机机型/);
     assert.match(sheetZh, /当前仅支持 LUMIX DC-S5/);
+
+    const mobileCss = fs.readFileSync(path.resolve(__dirname, '../src/mobile.css'), 'utf8');
+    const sheetAnimPos = mobileCss.indexOf('.model-sheet {');
+    const reducedMotionPos = mobileCss.lastIndexOf('@media (prefers-reduced-motion: reduce)');
+    assert.ok(sheetAnimPos !== -1 && reducedMotionPos > sheetAnimPos, 'reduced-motion rule must follow .model-sheet animation');
   } finally {
     delete globalThis.localStorage;
     delete globalThis.window;
