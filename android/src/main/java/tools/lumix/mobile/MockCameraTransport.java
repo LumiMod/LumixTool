@@ -116,6 +116,31 @@ public final class MockCameraTransport implements LumixProtocol.Transport {
             halfwords.put(base, (int) (ptr & 0xFFFF));
             halfwords.put(base + 2, (int) ((ptr >>> 16) & 0xFFFF));
         }
+        // Firmware Update RAM Unlock anchors & stock state (MC801 FW 2.9)
+        for (long[] anchor : LumixProtocol.UPD_CODE_ANCHORS) {
+            halfwords.put(anchor[0], (int) anchor[1]);
+        }
+        for (long[] anchor : LumixProtocol.UPD_MENU_ANCHORS) {
+            halfwords.put(anchor[0], (int) anchor[1]);
+        }
+        halfwords.put(LumixProtocol.UPD_CODE_ADDR, LumixProtocol.UPD_CODE_STOCK);
+        halfwords.put(LumixProtocol.UPD_SWITCH_ADDR, LumixProtocol.UPD_SWITCH_OFF);
+        halfwords.put(LumixProtocol.UPD_MENU_CODE_ADDR, LumixProtocol.UPD_MENU_CODE_STOCK);
+        halfwords.put(LumixProtocol.UPD_MENU_ITEM_ADDR, 0x0000);
+        // 0x88A749BE (even) = btnState=2 (gray)
+        halfwords.put(LumixProtocol.UPD_MENU_STATE_ADDR, LumixProtocol.UPD_MENU_GRAY);
+        // 0x88AA0DE4 (even) = gate1=1 (USB/service mode active by default)
+        halfwords.put(LumixProtocol.UPD_GATE1_BLOCK_ADDR, 0x0001);
+        // 0x88CC0DCA..0x88CC0DCC: gate3 (0x88CC0DCB) = 0, gate2 (0x88CC0DCC) = 0
+        halfwords.put(LumixProtocol.UPD_GATE3_USB_2B_ADDR & ~1L, 0x0000);
+        halfwords.put(LumixProtocol.UPD_GATE2_USB_2C_ADDR, 0x0000);
+        // Wireless safety gates (gate4 / gate5) = 0 by default
+        halfwords.put(LumixProtocol.UPD_GATE5_NET_EDC_ADDR, 0x0000);
+        halfwords.put(LumixProtocol.UPD_GATE5_NET_EDC_ADDR + 2, 0x0000);
+        halfwords.put(LumixProtocol.UPD_GATE4_NET_EE0_ADDR, 0x0000);
+        halfwords.put(LumixProtocol.UPD_GATE4_NET_EE0_ADDR + 2, 0x0000);
+        // gate7 = 0
+        halfwords.put(LumixProtocol.UPD_GATE7_LOCK_ADDR, 0x0000);
     }
 
     public synchronized void setBodyVersion(int version) {
@@ -149,6 +174,16 @@ public final class MockCameraTransport implements LumixProtocol.Transport {
             halfwords.put(addr, (int) (words[i] & 0xFFFFL));
             halfwords.put(addr + 2L, (int) ((words[i] >>> 16) & 0xFFFFL));
         }
+    }
+
+    @Override
+    public synchronized Integer readIdentifyWord(int index) {
+        if (index < LumixProtocol.IDENTIFY_FIRST || index > LumixProtocol.IDENTIFY_LAST) return null;
+        byte[] idBuf = new byte[32];
+        byte[] text = "MC801 MOCK CALIBRATION".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        System.arraycopy(text, 0, idBuf, 0, text.length);
+        int off = (index - LumixProtocol.IDENTIFY_FIRST) * 2;
+        return (idBuf[off] & 0xFF) | ((idBuf[off + 1] & 0xFF) << 8);
     }
 
     @Override

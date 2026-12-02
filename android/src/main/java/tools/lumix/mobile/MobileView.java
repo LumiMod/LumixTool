@@ -17,6 +17,10 @@ import org.json.JSONObject;
 final class MobileView extends WebView {
     static final int PICK_FILE = 1;
     static final int SAVE_JSON = 2;
+    static final int PICK_FIRMWARE = 3;
+    static final int SAVE_CALIBRATION_ZIP = 4;
+    static final int SAVE_RAM_DUMP = 5;
+    static final int SAVE_FIRMWARE_SD = 6;
 
     interface RpcHandler {
         void onInvoke(String requestId, String method, String payloadJson);

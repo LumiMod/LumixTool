@@ -3,7 +3,10 @@ import {
   Alert, Button, Card, Descriptions, Empty, Flex, Input, InputNumber,
   Progress, Select, Space, Table, Tag, Tooltip, Typography, theme,
 } from 'antd';
-import { DownloadOutlined, FolderOpenOutlined, SafetyCertificateOutlined, ScanOutlined } from '@ant-design/icons';
+import {
+  CheckCircleFilled, CloseOutlined, DownloadOutlined, FolderOpenOutlined, InfoCircleOutlined,
+  QuestionCircleOutlined, SafetyCertificateOutlined, ScanOutlined, UsbOutlined, WarningOutlined,
+} from '@ant-design/icons';
 import { BLOCK, END, KINDS, START, hexAddress, liveRegions, markRange, memoryStats } from '../../../memory.mjs';
 import { useI18n } from '../../i18n';
 
@@ -46,7 +49,32 @@ function estimateEta(kib, t) {
   return sec >= 60 ? t('mem.etaMin', { n: (sec / 60).toFixed(1) }) : t('mem.etaSec', { n: sec });
 }
 
-export default function Memory({ device }) {
+export default function Memory({
+  mobile = false,
+  device = null,
+  deviceState = null,
+  busy = false,
+  progress = null,
+  onOpenConnect = null,
+  onDumpCalibration = null,
+  onDumpMemory = null,
+  onScanMemory = null,
+  onExportMemory = null,
+} = {}) {
+  if (!mobile) return <DesktopMemory device={device} />;
+  return <MobileMemory
+    deviceState={deviceState}
+    busy={busy}
+    progress={progress}
+    onOpenConnect={onOpenConnect}
+    onDumpCalibration={onDumpCalibration}
+    onDumpMemory={onDumpMemory}
+    onScanMemory={onScanMemory}
+    onExportMemory={onExportMemory}
+  />;
+}
+
+function DesktopMemory({ device }) {
   const { token } = theme.useToken();
   const { t } = useI18n();
   const [feedback, setFeedback] = useState(null);
@@ -407,4 +435,409 @@ export default function Memory({ device }) {
         pagination={{ pageSize: 20, showSizeChanger: false }} scroll={{ x: 650 }} locale={{ emptyText: '请先扫描内存' }} />
     </Card>
   </Space>;
+}
+
+function MobileMemory({
+  deviceState,
+  busy,
+  progress,
+  onOpenConnect,
+  onDumpCalibration,
+  onDumpMemory,
+  onScanMemory,
+  onExportMemory,
+}) {
+  const { t } = useI18n();
+  const [helpTopic, setHelpTopic] = useState(null); // null | 'cal' | 'dump'
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showCalHashes, setShowCalHashes] = useState(false);
+  const [calFeedback, setCalFeedback] = useState(null);
+  const [calResult, setCalResult] = useState(null);
+  const [presetId, setPresetId] = useState('eep-adj');
+  const [startHex, setStartHex] = useState('0x862E0000');
+  const [lengthKib, setLengthKib] = useState('128');
+  const [dumpFeedback, setDumpFeedback] = useState(null);
+  const [dumpResult, setDumpResult] = useState(null);
+  const [scanFeedback, setScanFeedback] = useState(null);
+
+  const connected = !!deviceState?.connected && !deviceState?.error;
+  const ready = connected && !!deviceState?.soundTable?.ok;
+  const bodyVersion = String(deviceState?.body_version || '').toLowerCase();
+  const canDumpCalibration = connected && bodyVersion === '0x0290' && deviceState?.verified === true;
+  const map = deviceState?.memoryMap || null;
+  const entries = deviceState?.soundTable?.entries || [];
+  const live = liveRegions(entries);
+  const stats = memoryStats(map, entries);
+  const displayMap = map && live.reduce((current, region) => markRange(current, region.start, region.end, 'lumixtool'), map);
+
+  const dumpingCal = busy && progress?.phase === 'dump-cal';
+  const dumpingMem = busy && progress?.phase === 'dump-mem';
+  const scanning = busy && progress?.phase === 'scan';
+  const dumpPct = progress?.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
+
+  const parsedRange = useMemo(() => {
+    const start = parseHexAddress(startHex);
+    const kib = Number(lengthKib);
+    if (start === null) return { ok: false, error: t('mem.errStartFormat') };
+    if (start % BLOCK !== 0) return { ok: false, error: t('mem.errStartAlign') };
+    if (!Number.isInteger(kib) || kib < 1 || kib > MAX_DUMP_KIB) {
+      return { ok: false, error: t('mem.errLength', { max: MAX_DUMP_KIB.toLocaleString() }) };
+    }
+    const length = kib * BLOCK;
+    if (start < DRAM_START || start + length > DRAM_END) {
+      return { ok: false, error: t('mem.errRange') };
+    }
+    return { ok: true, start, length, end: start + length, kib };
+  }, [startHex, lengthKib, t]);
+
+  function selectPreset(id) {
+    setPresetId(id);
+    const preset = DUMP_PRESETS.find(item => item.id === id);
+    if (preset && preset.start !== null) {
+      setStartHex(hexAddress(preset.start));
+      setLengthKib(String(preset.kib));
+    }
+  }
+
+  async function handleDumpCalibration() {
+    if (!onDumpCalibration || !canDumpCalibration || busy) return;
+    setCalFeedback(null);
+    try {
+      const result = await onDumpCalibration();
+      if (!result || result.canceled) return;
+      if (result.ok) {
+        setCalResult(result);
+        setCalFeedback({ ok: true, text: t('mobile.mem.backupDoneDesc', { file: result.fileName || 'calibration.zip' }) });
+      } else {
+        setCalFeedback({ ok: false, text: result.error || t('mem.calFailed') });
+      }
+    } catch (error) {
+      setCalFeedback({ ok: false, text: error.message || String(error) });
+    }
+  }
+
+  async function handleDumpMemory() {
+    if (!onDumpMemory || !connected || !parsedRange.ok || busy) return;
+    setDumpFeedback(null);
+    const preset = DUMP_PRESETS.find(item => item.id === presetId);
+    const suggestedName = preset?.file || `DC-S5-ram-${hexAddress(parsedRange.start)}-${parsedRange.kib}KiB.bin`;
+    try {
+      const result = await onDumpMemory({
+        start: parsedRange.start,
+        length: parsedRange.length,
+        suggestedName,
+      });
+      if (!result || result.canceled) return;
+      if (result.ok) {
+        setDumpResult(result);
+        setDumpFeedback({
+          ok: true,
+          text: t('mem.dumpDone', {
+            kib: (result.length / 1024).toLocaleString(),
+            sec: ((result.elapsedMs || 0) / 1000).toFixed(2),
+          }),
+        });
+      } else {
+        setDumpFeedback({ ok: false, text: result.error || t('mem.dumpFailed') });
+      }
+    } catch (error) {
+      setDumpFeedback({ ok: false, text: error.message || String(error) });
+    }
+  }
+
+  async function handleScanMemory() {
+    if (!onScanMemory || !ready || busy) return;
+    setScanFeedback(null);
+    try {
+      const result = await onScanMemory();
+      setScanFeedback({ ok: !!result?.ok, text: result?.ok ? t('mobile.mem.scanDone') : (result?.error || 'Scan failed') });
+    } catch (error) {
+      setScanFeedback({ ok: false, text: error.message || String(error) });
+    }
+  }
+
+  async function handleExportMemory() {
+    if (!onExportMemory || !map || busy) return;
+    try {
+      const result = await onExportMemory(map.bodyVersion);
+      if (result && !result.canceled) {
+        setScanFeedback({ ok: !!result.ok, text: result.ok ? t('mobile.mem.exportDone') : (result.error || 'Export failed') });
+      }
+    } catch (error) {
+      setScanFeedback({ ok: false, text: error.message || String(error) });
+    }
+  }
+
+  const barColors = { 'free-0x55': '#22c55e', lumixtool: '#2563eb', data: '#cbd5e1', zero: '#f59e0b' };
+
+  return <section className="stack" aria-label={t('mobile.home.memoryTitle')}>
+    {/* Main Card: One-Click Calibration Backup */}
+    <div id="calibrationDumpCard" className="white-card">
+      <div className="card-head">
+        <div className="card-head__left">
+          <strong>{t('mobile.mem.heroTitle')}</strong>
+          <button
+            type="button"
+            className="m-help-btn"
+            aria-label={t('mem.calTitle')}
+            onClick={() => setHelpTopic('cal')}
+          >
+            <QuestionCircleOutlined />
+          </button>
+        </div>
+        <span className="m-pill is-info">DC-S5 2.9</span>
+      </div>
+
+      <p className="m-subcopy">{t('mobile.mem.heroDesc')}</p>
+
+      <div className="kv-list" style={{ marginTop: 12 }}>
+        <div><span>{t('mobile.mem.itemContent')}</span><strong>{t('mobile.mem.itemContentVal')}</strong></div>
+        <div><span>{t('mobile.mem.itemFormat')}</span><strong>{t('mobile.mem.itemFormatVal')}</strong></div>
+        <div><span>{t('mobile.mem.itemSafe')}</span><strong>{t('mobile.mem.itemSafeVal')}</strong></div>
+      </div>
+
+      {connected && !canDumpCalibration && <div id="calUnsupportedAlert" className="notice-bar is-warn" role="alert" style={{ marginTop: 12 }}>
+        <WarningOutlined />
+        <span>{t('mobile.mem.only29')}</span>
+      </div>}
+
+      {dumpingCal && <div className="progress-card" role="status" style={{ marginTop: 12 }}>
+        <div className="progress-card__head">
+          <span>{t('mobile.mem.backingUp')}</span>
+          <span>{dumpPct}%</span>
+        </div>
+        <div className="progress-track"><div style={{ width: `${dumpPct}%` }} /></div>
+      </div>}
+
+      {calFeedback && <div className={'notice-bar ' + (calFeedback.ok ? 'is-ok' : 'is-error')} role="status" style={{ marginTop: 12 }}>
+        {calFeedback.ok ? <CheckCircleFilled /> : <WarningOutlined />}
+        <div className="notice-copy">
+          {calFeedback.ok && <strong>{t('mobile.mem.backupDoneTitle')}</strong>}
+          <span>{calFeedback.text}</span>
+        </div>
+      </div>}
+
+      {calResult && <div style={{ marginTop: 8 }}>
+        <button type="button" className="text-link" style={{ paddingLeft: 0 }} onClick={() => setShowCalHashes(v => !v)}>
+          {showCalHashes ? t('mobile.mem.hideHash') : t('mobile.mem.viewHash')}
+        </button>
+        {showCalHashes && <div className="kv-list" style={{ marginTop: 6 }}>
+          {calResult.identify && <div className="kv-stack">
+            <span>{t('mem.calIdentify')}</span>
+            <code className="m-hash">{calResult.identify.ascii}</code>
+          </div>}
+          {(calResult.partitions || []).map(part => <div key={part.id} className="kv-stack">
+            <span>{part.file}</span>
+            <code className="m-hash">{part.sha256}</code>
+          </div>)}
+        </div>}
+      </div>}
+
+      {!connected ? (
+        <button id="memConnectBtn" type="button" className="primary-btn" style={{ marginTop: 14 }} disabled={busy} onClick={() => onOpenConnect?.()}>
+          <UsbOutlined />{t('mobile.mem.connectFirst')}
+        </button>
+      ) : (
+        <button
+          id="btnDumpCalibration"
+          type="button"
+          className="primary-btn"
+          style={{ marginTop: 14 }}
+          disabled={!canDumpCalibration || busy}
+          onClick={handleDumpCalibration}
+        >
+          <FolderOpenOutlined />{dumpingCal ? t('mobile.mem.backingUp') : t('mobile.mem.backupBtn')}
+        </button>
+      )}
+    </div>
+
+    {/* Quiet collapsible footer for advanced developer tools (RAM Dump + Scratch Scan) */}
+    <div className="quiet-footer">
+      <button
+        id="btnToggleAdvancedMem"
+        type="button"
+        className="text-link"
+        aria-expanded={showAdvanced}
+        onClick={() => setShowAdvanced(v => !v)}
+      >
+        {showAdvanced ? t('mobile.mem.advOpen') : t('mobile.mem.advClosed')}
+      </button>
+
+      {showAdvanced && <div className="stack adv-box">
+        {/* Advanced 1: Custom RAM Dump (.bin) */}
+        <div id="memoryDumpCard" className="white-card">
+          <div className="card-head">
+            <div className="card-head__left">
+              <strong>{t('mobile.mem.dumpTitle')}</strong>
+              <button
+                type="button"
+                className="m-help-btn"
+                aria-label={t('mem.dumpTitle')}
+                onClick={() => setHelpTopic('dump')}
+              >
+                <QuestionCircleOutlined />
+              </button>
+            </div>
+            <span className="m-pill">{t('mem.dumpTag')}</span>
+          </div>
+
+          <div className="m-form">
+            <label className="m-field">
+              <span>{t('mem.dumpPresetLabel')}</span>
+              <select
+                id="dumpPresetSelect"
+                value={presetId}
+                disabled={busy}
+                onChange={event => selectPreset(event.target.value)}
+              >
+                {DUMP_PRESETS.map(p => <option key={p.id} value={p.id}>{t(`mem.preset.${p.id}`)}</option>)}
+              </select>
+            </label>
+
+            <div className="m-field-row">
+              <label className="m-field">
+                <span>{t('mem.dumpStartLabel')}</span>
+                <input
+                  id="dumpStartInput"
+                  type="text"
+                  value={startHex}
+                  disabled={busy}
+                  placeholder="0x862E0000"
+                  onChange={event => { setStartHex(event.target.value); setPresetId('custom'); }}
+                />
+              </label>
+              <label className="m-field">
+                <span>{t('mem.dumpLengthLabel')}</span>
+                <input
+                  id="dumpLengthInput"
+                  type="number"
+                  min={1}
+                  max={MAX_DUMP_KIB}
+                  step={128}
+                  value={lengthKib}
+                  disabled={busy}
+                  onChange={event => { setLengthKib(event.target.value); setPresetId('custom'); }}
+                />
+              </label>
+            </div>
+          </div>
+
+          {!parsedRange.ok && <div className="notice-bar is-warn" role="alert" style={{ marginTop: 10 }}>
+            <WarningOutlined />
+            <span>{parsedRange.error}</span>
+          </div>}
+
+          {dumpingMem && <div className="progress-card" role="status" style={{ marginTop: 12 }}>
+            <div className="progress-card__head">
+              <span>{t('mem.dumpProgressTitle')}</span>
+              <span>{dumpPct}%</span>
+            </div>
+            <div className="progress-track"><div style={{ width: `${dumpPct}%` }} /></div>
+          </div>}
+
+          {dumpFeedback && <div className={'notice-bar ' + (dumpFeedback.ok ? 'is-ok' : 'is-error')} role="status" style={{ marginTop: 12 }}>
+            {dumpFeedback.ok ? <CheckCircleFilled /> : <WarningOutlined />}
+            <span>{dumpFeedback.text}</span>
+          </div>}
+
+          {dumpResult && <div className="kv-list" style={{ marginTop: 10 }}>
+            <div><span>{t('mem.dumpSavedPath')}</span><strong className="m-wrap">{dumpResult.fileName || dumpResult.path || '—'}</strong></div>
+            <div className="kv-stack">
+              <span>SHA-256</span>
+              <code className="m-hash">{dumpResult.sha256}</code>
+            </div>
+          </div>}
+
+          <button
+            id="btnDumpMemory"
+            type="button"
+            className="ghost-btn"
+            style={{ marginTop: 12 }}
+            disabled={!connected || busy || !parsedRange.ok}
+            onClick={handleDumpMemory}
+          >
+            <DownloadOutlined />{dumpingMem ? t('mem.dumpProgressTitle') : t('mobile.mem.dumpBtn')}
+          </button>
+        </div>
+
+        {/* Advanced 2: Scratch RAM Scan */}
+        <div className="white-card">
+          <div className="card-head">
+            <strong>{t('mobile.mem.scanTitle')}</strong>
+            <span className="muted-tag">{map ? `${Math.floor(stats.totalFree / BLOCK).toLocaleString()} KiB` : t('mobile.mem.notScanned')}</span>
+          </div>
+
+          <div className="kv-list">
+            <div><span>{t('mobile.mem.freeSpace')}</span><strong>{map ? `${Math.floor(stats.totalFree / BLOCK).toLocaleString()} KiB` : '—'}</strong></div>
+            <div><span>{t('mobile.mem.usedSpace')}</span><strong>{`${Math.floor(stats.used / BLOCK).toLocaleString()} KiB`}</strong></div>
+          </div>
+
+          {displayMap && <div id="memoryMap" className="m-mem-bar" role="img" aria-label="RAM Scratch Map">
+            {displayMap.runs.map(item => <div
+              key={item.start}
+              style={{ width: `${(Number(item.end) - Number(item.start)) / map.length * 100}%`, background: barColors[item.kind] || '#cbd5e1' }}
+            />)}
+          </div>}
+
+          {scanning && <div className="progress-card" role="status" style={{ marginTop: 10 }}>
+            <div className="progress-card__head">
+              <span>{t('mobile.mem.scanTitle')}</span>
+              <span>{dumpPct}%</span>
+            </div>
+            <div className="progress-track"><div style={{ width: `${dumpPct}%` }} /></div>
+          </div>}
+
+          {scanFeedback && <div className={'notice-bar ' + (scanFeedback.ok ? 'is-ok' : 'is-error')} role="status" style={{ marginTop: 10 }}>
+            {scanFeedback.ok ? <CheckCircleFilled /> : <WarningOutlined />}
+            <span>{scanFeedback.text}</span>
+          </div>}
+
+          <div className="btn-row" style={{ marginTop: 12 }}>
+            <button id="scanMemory" type="button" className="ghost-btn is-compact" disabled={!ready || busy} onClick={handleScanMemory}>
+              <ScanOutlined />{t('mobile.mem.scanBtn')}
+            </button>
+            <button id="exportMemory" type="button" className="ghost-btn is-compact" disabled={!map || busy} onClick={handleExportMemory}>
+              <DownloadOutlined />{t('mobile.mem.exportJson')}
+            </button>
+          </div>
+        </div>
+      </div>}
+    </div>
+
+    {/* Tap-to-open Help Modal */}
+    {helpTopic && <div className="m-help-overlay" role="dialog" aria-modal="true" onClick={() => setHelpTopic(null)}>
+      <div className="m-help-sheet" onClick={e => e.stopPropagation()}>
+        <div className="m-help-sheet__head">
+          <strong>{helpTopic === 'cal' ? t('mem.calTitle') : t('mem.dumpTitle')}</strong>
+          <button type="button" className="m-help-close" aria-label={t('lut.done')} onClick={() => setHelpTopic(null)}>
+            <CloseOutlined />
+          </button>
+        </div>
+
+        {helpTopic === 'cal' ? (
+          <>
+            <p className="m-subcopy">{t('mem.readOnlyDesc')}</p>
+            <div className="m-part-list">
+              {CALIBRATION_INFO.map(item => <div key={item.key} className="m-part-row">
+                <div className="m-part-row__top">
+                  <code className="m-mono">{item.name}</code>
+                  <span>{item.addr} · {item.size}</span>
+                </div>
+                <small>{t(`mem.calDesc.${item.key}`)}</small>
+              </div>)}
+            </div>
+          </>
+        ) : (
+          <div className="m-help-body">
+            <p>{t('mem.readOnlyDesc')}</p>
+            <p>{t('mem.errRange')}</p>
+          </div>
+        )}
+
+        <button type="button" className="primary-btn" style={{ marginTop: 16 }} onClick={() => setHelpTopic(null)}>
+          {t('lut.done')}
+        </button>
+      </div>
+    </div>}
+  </section>;
 }

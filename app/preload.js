@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('api', {
   pickAudio: () => ipcRenderer.invoke('pick-audio'),
   pickFirmware: () => ipcRenderer.invoke('pick-firmware'),
   verifyFirmware: (filePath, options) => ipcRenderer.invoke('verify-firmware', filePath, options),
+  copyFirmwareToSd: options => ipcRenderer.invoke('copy-firmware-to-sd', options),
   status: () => ipcRenderer.invoke('status'),
   driverStatus: () => ipcRenderer.invoke('driver-status'),
   installDriver: () => ipcRenderer.invoke('driver-install'),

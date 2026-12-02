@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.database.Cursor;
 import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
@@ -15,6 +16,8 @@ import android.mtp.MtpDeviceInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.view.View;
 import android.view.WindowInsets;
@@ -24,11 +27,15 @@ import android.widget.FrameLayout;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -44,6 +51,7 @@ public final class CameraActivity extends Activity {
     }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService verifyExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean operationLock = new AtomicBoolean(false);
     private final MockCameraTransport mockCamera = new MockCameraTransport(true);
 
@@ -58,6 +66,14 @@ public final class CameraActivity extends Activity {
     private volatile String pendingExportRequestId;
     private volatile String pendingExportJson;
     private volatile String stagedFlashDeviceKey = null;
+    private volatile String pendingPickFirmwareRequestId;
+    private volatile String pendingCalRequestId;
+    private volatile String pendingDumpRequestId;
+    private volatile long pendingDumpStart;
+    private volatile long pendingDumpLength;
+    private volatile String pendingCopyFwRequestId;
+    private volatile String pendingCopyFwSourceUri;
+    private volatile String pendingCopyFwExpectedSha;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -142,6 +158,14 @@ public final class CameraActivity extends Activity {
             web.finishPicker(result, data);
         } else if (request == MobileView.SAVE_JSON) {
             finishExportJson(result, data);
+        } else if (request == MobileView.PICK_FIRMWARE) {
+            finishPickFirmware(result, data);
+        } else if (request == MobileView.SAVE_CALIBRATION_ZIP) {
+            finishDumpCalibration(result, data);
+        } else if (request == MobileView.SAVE_RAM_DUMP) {
+            finishDumpMemory(result, data);
+        } else if (request == MobileView.SAVE_FIRMWARE_SD) {
+            finishCopyFirmwareToSd(result, data);
         }
     }
 
@@ -332,15 +356,185 @@ public final class CameraActivity extends Activity {
             return;
         }
 
+        if ("pickFirmware".equals(method)) {
+            runOnUiThread(() -> {
+                if (pendingPickFirmwareRequestId != null) {
+                    resolveCanceled(pendingPickFirmwareRequestId);
+                }
+                pendingPickFirmwareRequestId = requestId;
+                try {
+                    Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("*/*");
+                    startActivityForResult(choose, MobileView.PICK_FIRMWARE);
+                } catch (Exception e) {
+                    pendingPickFirmwareRequestId = null;
+                    JSONObject err = new JSONObject();
+                    putError(err, e);
+                    web.resolve(requestId, err);
+                }
+            });
+            return;
+        }
+
+        if ("verifyFirmware".equals(method)) {
+            verifyExecutor.execute(() -> {
+                JSONObject res = new JSONObject();
+                try {
+                    JSONObject args = parsePayload(payloadJson);
+                    String uriStr = args.optString("uri", "");
+                    if (uriStr.isEmpty()) {
+                        res.put("ok", false);
+                        res.put("error", "请选择要校验的固件文件。");
+                    } else {
+                        Uri uri = Uri.parse(uriStr);
+                        if (!"content".equals(uri.getScheme())) {
+                            res.put("ok", false);
+                            res.put("error", "不支持的固件文件来源。");
+                        } else {
+                            FileMeta meta = queryFileMeta(uri);
+                            FirmwareSafety.Options opts = new FirmwareSafety.Options();
+                            opts.strict = args.optBoolean("strict", false);
+                            opts.requireGate = args.optBoolean("requireGate", false);
+                            opts.lang = args.optString("lang", "zh");
+                            opts.fileName = !args.optString("name", "").isEmpty() ? args.optString("name") : meta.name;
+                            opts.filePath = uriStr;
+                            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                                if (in == null) {
+                                    res.put("ok", false);
+                                    res.put("error", "无法读取所选固件文件。");
+                                } else {
+                                    res = FirmwareSafety.verifyStream(in, meta.size, opts);
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    putError(res, e);
+                }
+                final JSONObject out = res;
+                runOnUiThread(() -> web.resolve(requestId, out));
+            });
+            return;
+        }
+
+        if ("copyFirmwareToSd".equals(method)) {
+            try {
+                JSONObject args = parsePayload(payloadJson);
+                String sourceUri = args.optString("sourceUri", "");
+                String expectedSha = args.optString("expectedSha256", "");
+                String suggestedName = args.optString("suggestedName", "S5___V30.bin");
+                if (sourceUri.isEmpty() || !"content".equals(Uri.parse(sourceUri).getScheme())) {
+                    throw new IllegalArgumentException("无效的源固件文件。");
+                }
+                if (!expectedSha.matches("^[0-9a-fA-F]{64}$")) {
+                    throw new IllegalArgumentException("请先通过固件安全检测后再拷贝到存储卡。");
+                }
+                if (suggestedName.trim().isEmpty()) suggestedName = "S5___V30.bin";
+                final String finalName = suggestedName.trim();
+                runOnUiThread(() -> {
+                    if (pendingCopyFwRequestId != null) {
+                        resolveCanceled(pendingCopyFwRequestId);
+                    }
+                    pendingCopyFwRequestId = requestId;
+                    pendingCopyFwSourceUri = sourceUri;
+                    pendingCopyFwExpectedSha = expectedSha;
+                    try {
+                        Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("application/octet-stream")
+                                .putExtra(Intent.EXTRA_TITLE, finalName);
+                        startActivityForResult(save, MobileView.SAVE_FIRMWARE_SD);
+                    } catch (Exception e) {
+                        pendingCopyFwRequestId = null;
+                        pendingCopyFwSourceUri = null;
+                        pendingCopyFwExpectedSha = null;
+                        JSONObject err = new JSONObject();
+                        putError(err, e);
+                        web.resolve(requestId, err);
+                    }
+                });
+            } catch (Exception e) {
+                JSONObject err = new JSONObject();
+                putError(err, e);
+                runOnUiThread(() -> web.resolve(requestId, err));
+            }
+            return;
+        }
+
+        if ("dumpCalibration".equals(method)) {
+            if (operationLock.get()) {
+                resolveBusy(requestId);
+                return;
+            }
+            runOnUiThread(() -> {
+                if (pendingCalRequestId != null) {
+                    resolveCanceled(pendingCalRequestId);
+                }
+                pendingCalRequestId = requestId;
+                try {
+                    String defaultName = "DC-S5-calibration-" + formatTimestamp() + ".zip";
+                    Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("application/zip")
+                            .putExtra(Intent.EXTRA_TITLE, defaultName);
+                    startActivityForResult(save, MobileView.SAVE_CALIBRATION_ZIP);
+                } catch (Exception e) {
+                    pendingCalRequestId = null;
+                    JSONObject err = new JSONObject();
+                    putError(err, e);
+                    web.resolve(requestId, err);
+                }
+            });
+            return;
+        }
+
+        if ("dumpMemory".equals(method)) {
+            if (operationLock.get()) {
+                resolveBusy(requestId);
+                return;
+            }
+            try {
+                JSONObject args = parsePayload(payloadJson);
+                long start = args.getLong("start");
+                long length = args.getLong("length");
+                LumixProtocol.validateDumpRange(start, length);
+                String suggested = args.optString("suggestedName", "");
+                if (suggested.isEmpty()) {
+                    suggested = "DC-S5-ram-" + LumixProtocol.hexAddr(start) + "-" + (length / 1024L) + "KiB.bin";
+                }
+                final String finalName = suggested;
+                runOnUiThread(() -> {
+                    if (pendingDumpRequestId != null) {
+                        resolveCanceled(pendingDumpRequestId);
+                    }
+                    pendingDumpRequestId = requestId;
+                    pendingDumpStart = start;
+                    pendingDumpLength = length;
+                    try {
+                        Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("application/octet-stream")
+                                .putExtra(Intent.EXTRA_TITLE, finalName);
+                        startActivityForResult(save, MobileView.SAVE_RAM_DUMP);
+                    } catch (Exception e) {
+                        pendingDumpRequestId = null;
+                        JSONObject err = new JSONObject();
+                        putError(err, e);
+                        web.resolve(requestId, err);
+                    }
+                });
+            } catch (Exception e) {
+                JSONObject err = new JSONObject();
+                putError(err, e);
+                runOnUiThread(() -> web.resolve(requestId, err));
+            }
+            return;
+        }
+
         executor.execute(() -> {
             if (!operationLock.compareAndSet(false, true)) {
-                JSONObject busyRes = new JSONObject();
-                try {
-                    busyRes.put("ok", false);
-                    busyRes.put("busy", true);
-                    busyRes.put("error", "另一个相机操作正在进行，请等待完成。");
-                } catch (Exception ignored) {}
-                runOnUiThread(() -> web.resolve(requestId, busyRes));
+                resolveBusy(requestId);
                 return;
             }
 
@@ -348,7 +542,8 @@ public final class CameraActivity extends Activity {
                     || "restoreSlots".equals(method) || "setUnlock".equals(method)
                     || "stageFlashUnlock".equals(method) || "verifyFlashUnlock".equals(method)
                     || "cancelFlashUnlock".equals(method)
-                    || "setLut".equals(method) || "uploadLutSlot".equals(method);
+                    || "setLut".equals(method) || "uploadLutSlot".equals(method)
+                    || "setUpdateBypass".equals(method);
             if (longRunning) setKeepScreenOn(true);
 
             JSONObject result;
@@ -385,6 +580,9 @@ public final class CameraActivity extends Activity {
                     case "uploadLutSlot":
                         result = rpcUploadLutSlot(args);
                         break;
+                    case "setUpdateBypass":
+                        result = rpcSetUpdateBypass(args.getBoolean("enable"));
+                        break;
                     default:
                         result = new JSONObject();
                         result.put("ok", false);
@@ -401,6 +599,269 @@ public final class CameraActivity extends Activity {
 
             final JSONObject out = result;
             runOnUiThread(() -> web.resolve(requestId, out));
+        });
+    }
+
+    private static final class FileMeta {
+        final String name;
+        final long size;
+        FileMeta(String name, long size) {
+            this.name = name;
+            this.size = size;
+        }
+    }
+
+    private FileMeta queryFileMeta(Uri uri) {
+        String name = uri.getLastPathSegment() != null ? uri.getLastPathSegment() : "file.bin";
+        long size = -1L;
+        try (Cursor cursor = getContentResolver().query(
+                uri, new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                    String found = cursor.getString(nameIdx);
+                    if (found != null && !found.trim().isEmpty()) name = found;
+                }
+                int sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    size = cursor.getLong(sizeIdx);
+                }
+            }
+        } catch (Exception ignored) {}
+        return new FileMeta(name, size);
+    }
+
+    private static String formatTimestamp() {
+        return new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+    }
+
+    private void resolveCanceled(String reqId) {
+        JSONObject res = new JSONObject();
+        try {
+            res.put("ok", true);
+            res.put("canceled", true);
+        } catch (Exception ignored) {}
+        runOnUiThread(() -> web.resolve(reqId, res));
+    }
+
+    private void resolveBusy(String reqId) {
+        JSONObject busyRes = new JSONObject();
+        try {
+            busyRes.put("ok", false);
+            busyRes.put("busy", true);
+            busyRes.put("error", "另一个相机操作正在进行，请等待完成。");
+        } catch (Exception ignored) {}
+        runOnUiThread(() -> web.resolve(reqId, busyRes));
+    }
+
+    private void deleteDocumentQuietly(Uri uri) {
+        if (uri == null) return;
+        try {
+            DocumentsContract.deleteDocument(getContentResolver(), uri);
+        } catch (Exception ignored) {}
+    }
+
+    private void finishPickFirmware(int resultCode, Intent data) {
+        final String reqId = pendingPickFirmwareRequestId;
+        pendingPickFirmwareRequestId = null;
+        if (reqId == null) return;
+        Uri uri = resultCode == Activity.RESULT_OK && data != null ? data.getData() : null;
+        if (uri == null || !"content".equals(uri.getScheme())) {
+            resolveCanceled(reqId);
+            return;
+        }
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception ignored) {}
+        verifyExecutor.execute(() -> {
+            JSONObject res = new JSONObject();
+            try {
+                FileMeta meta = queryFileMeta(uri);
+                res.put("ok", true);
+                res.put("uri", uri.toString());
+                res.put("name", meta.name);
+                res.put("size", meta.size >= 0 ? meta.size : JSONObject.NULL);
+            } catch (Exception e) {
+                putError(res, e);
+            }
+            final JSONObject out = res;
+            runOnUiThread(() -> web.resolve(reqId, out));
+        });
+    }
+
+    private void finishCopyFirmwareToSd(int resultCode, Intent data) {
+        final String reqId = pendingCopyFwRequestId;
+        final String srcStr = pendingCopyFwSourceUri;
+        final String expectedSha = pendingCopyFwExpectedSha;
+        pendingCopyFwRequestId = null;
+        pendingCopyFwSourceUri = null;
+        pendingCopyFwExpectedSha = null;
+        if (reqId == null) return;
+        Uri destUri = resultCode == Activity.RESULT_OK && data != null ? data.getData() : null;
+        if (destUri == null) {
+            resolveCanceled(reqId);
+            return;
+        }
+        Uri srcUri = Uri.parse(srcStr);
+        if (destUri.equals(srcUri)) {
+            JSONObject err = new JSONObject();
+            try {
+                err.put("ok", false);
+                err.put("error", "目标位置不能与原固件文件相同，请选择存储卡根目录保存。");
+            } catch (Exception ignored) {}
+            runOnUiThread(() -> web.resolve(reqId, err));
+            return;
+        }
+        verifyExecutor.execute(() -> {
+            setKeepScreenOn(true);
+            JSONObject res;
+            try {
+                int totalKib = FirmwareSafety.EXPECTED_FILE_SIZE / 1024;
+                JSONObject initial = new JSONObject();
+                initial.put("phase", "copy-firmware");
+                initial.put("done", 0);
+                initial.put("total", totalKib);
+                emitProgress(initial);
+
+                try (InputStream in = getContentResolver().openInputStream(srcUri);
+                     OutputStream out = getContentResolver().openOutputStream(destUri, "wt")) {
+                    if (in == null) throw new Exception("无法读取已校验的源固件文件。");
+                    if (out == null) throw new Exception("无法写入目标存储卡文件。");
+                    res = FirmwareSafety.copyStreamVerified(in, out, FirmwareSafety.EXPECTED_FILE_SIZE,
+                            expectedSha, (done, total) -> {
+                                try {
+                                    JSONObject p = new JSONObject();
+                                    p.put("phase", "copy-firmware");
+                                    p.put("done", done);
+                                    p.put("total", total);
+                                    emitProgress(p);
+                                } catch (Exception ignored) {}
+                            });
+                }
+                FileMeta meta = queryFileMeta(destUri);
+                res.put("fileName", meta.name);
+                res.put("uri", destUri.toString());
+            } catch (Exception e) {
+                deleteDocumentQuietly(destUri);
+                res = new JSONObject();
+                putError(res, e);
+            } finally {
+                setKeepScreenOn(false);
+            }
+            final JSONObject out = res;
+            runOnUiThread(() -> web.resolve(reqId, out));
+        });
+    }
+
+    private void finishDumpCalibration(int resultCode, Intent data) {
+        final String reqId = pendingCalRequestId;
+        pendingCalRequestId = null;
+        if (reqId == null) return;
+        Uri uri = resultCode == Activity.RESULT_OK && data != null ? data.getData() : null;
+        if (uri == null) {
+            resolveCanceled(reqId);
+            return;
+        }
+        executor.execute(() -> {
+            if (!operationLock.compareAndSet(false, true)) {
+                deleteDocumentQuietly(uri);
+                resolveBusy(reqId);
+                return;
+            }
+            setKeepScreenOn(true);
+            JSONObject res;
+            try {
+                int totalBlocks = LumixProtocol.CALIBRATION_LENGTH / LumixProtocol.BLOCK_DATA_LEN;
+                JSONObject initial = new JSONObject();
+                initial.put("phase", "dump-cal");
+                initial.put("done", 0);
+                initial.put("total", totalBlocks);
+                emitProgress(initial);
+
+                res = withServiceTransport(true, transport -> {
+                    try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (out == null) throw new Exception("无法写入所选备份文件");
+                        return LumixProtocol.dumpCalibrationZip(transport, out, (done, total) -> {
+                            try {
+                                JSONObject p = new JSONObject();
+                                p.put("phase", "dump-cal");
+                                p.put("done", done);
+                                p.put("total", total);
+                                emitProgress(p);
+                            } catch (Exception ignored) {}
+                        });
+                    }
+                });
+                FileMeta meta = queryFileMeta(uri);
+                res.put("fileName", meta.name);
+                res.put("uri", uri.toString());
+            } catch (Exception e) {
+                deleteDocumentQuietly(uri);
+                res = new JSONObject();
+                putError(res, e);
+            } finally {
+                setKeepScreenOn(false);
+                operationLock.set(false);
+            }
+            final JSONObject out = res;
+            runOnUiThread(() -> web.resolve(reqId, out));
+        });
+    }
+
+    private void finishDumpMemory(int resultCode, Intent data) {
+        final String reqId = pendingDumpRequestId;
+        final long start = pendingDumpStart;
+        final long length = pendingDumpLength;
+        pendingDumpRequestId = null;
+        if (reqId == null) return;
+        Uri uri = resultCode == Activity.RESULT_OK && data != null ? data.getData() : null;
+        if (uri == null) {
+            resolveCanceled(reqId);
+            return;
+        }
+        executor.execute(() -> {
+            if (!operationLock.compareAndSet(false, true)) {
+                deleteDocumentQuietly(uri);
+                resolveBusy(reqId);
+                return;
+            }
+            setKeepScreenOn(true);
+            JSONObject res;
+            try {
+                int totalBlocks = (int) (length / LumixProtocol.BLOCK_DATA_LEN);
+                JSONObject initial = new JSONObject();
+                initial.put("phase", "dump-mem");
+                initial.put("done", 0);
+                initial.put("total", totalBlocks);
+                emitProgress(initial);
+
+                res = withServiceTransport(true, transport -> {
+                    try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (out == null) throw new Exception("无法写入所选导出文件");
+                        return LumixProtocol.dumpMemoryToStream(transport, start, length, out, false, false, (done, total) -> {
+                            try {
+                                JSONObject p = new JSONObject();
+                                p.put("phase", "dump-mem");
+                                p.put("done", done);
+                                p.put("total", total);
+                                emitProgress(p);
+                            } catch (Exception ignored) {}
+                        });
+                    }
+                });
+                FileMeta meta = queryFileMeta(uri);
+                res.put("fileName", meta.name);
+                res.put("uri", uri.toString());
+            } catch (Exception e) {
+                deleteDocumentQuietly(uri);
+                res = new JSONObject();
+                putError(res, e);
+            } finally {
+                setKeepScreenOn(false);
+                operationLock.set(false);
+            }
+            final JSONObject out = res;
+            runOnUiThread(() -> web.resolve(reqId, out));
         });
     }
 
@@ -958,6 +1419,18 @@ public final class CameraActivity extends Activity {
                 }));
     }
 
+    private JSONObject rpcSetUpdateBypass(boolean enable) throws Exception {
+        return withServiceTransport(true, transport -> LumixProtocol.applyUpdateBypass(transport, enable, (done, total) -> {
+            try {
+                JSONObject p = new JSONObject();
+                p.put("phase", enable ? "update-bypass" : "update-restore");
+                p.put("done", done);
+                p.put("total", total);
+                emitProgress(p);
+            } catch (Exception ignored) {}
+        }));
+    }
+
     @Override public void onBackPressed() {
         web.evaluateJavascript("Boolean(window.__lumixBack && window.__lumixBack())", value -> {
             if (!"true".equals(value)) {
@@ -971,6 +1444,7 @@ public final class CameraActivity extends Activity {
         if (permissionLatch != null) permissionLatch.countDown();
         try { unregisterReceiver(receiver); } catch (Exception ignored) {}
         executor.shutdownNow();
+        verifyExecutor.shutdownNow();
         web.destroy();
         super.onDestroy();
     }

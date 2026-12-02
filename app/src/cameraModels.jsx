@@ -18,7 +18,7 @@ export const CAMERA_MODELS = [
     frontImage: dcS5Front,
     backImage: dcS5Back,
     desktopTools: ['lut-direct', 'focus-sound', 'memory', 'open-gate', 'firmware-update'],
-    mobileTools: ['lut', 'formats', 'audio'],
+    mobileTools: ['lut', 'formats', 'audio', 'firmware', 'memory'],
   },
 ];
 

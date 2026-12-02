@@ -170,6 +170,26 @@ public final class UsbServiceTransport implements LumixProtocol.Transport, AutoC
     }
 
     @Override
+    public synchronized Integer readIdentifyWord(int index) throws Exception {
+        byte[] tx = LumixProtocol.buildReadIdentifyFrame(index, LumixProtocol.IDENTIFY_AREA);
+        prepare(0);
+        writeExact(tx);
+        settle();
+
+        byte[] typeBuf = new byte[64];
+        prepare(1);
+        int n1 = readPacket(typeBuf, 64, false);
+        if (n1 != 1 || (typeBuf[0] & 0xFF) != LumixProtocol.REQUEST_KIND) {
+            return null;
+        }
+
+        byte[] rx = new byte[64];
+        prepare(1);
+        int n2 = readPacket(rx, 64, false);
+        return LumixProtocol.parseReadIdentifyReply(rx, n2);
+    }
+
+    @Override
     public synchronized void close() {
         try { conn.releaseInterface(usbIf); } catch (Exception ignored) {}
         try { conn.close(); } catch (Exception ignored) {}

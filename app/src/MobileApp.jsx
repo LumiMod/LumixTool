@@ -3,13 +3,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConfigProvider, theme } from 'antd';
 import {
   ArrowLeftOutlined, BgColorsOutlined, CheckCircleFilled, CloudSyncOutlined, CloudUploadOutlined,
-  DownOutlined, DownloadOutlined, EditOutlined, ExpandOutlined, FolderOpenOutlined,
+  DatabaseOutlined, DownOutlined, DownloadOutlined, EditOutlined, ExpandOutlined, FolderOpenOutlined,
   GithubOutlined, GlobalOutlined, PauseOutlined, PlayCircleOutlined,
-  ReloadOutlined, RightOutlined, ScanOutlined, SettingOutlined,
+  ReloadOutlined, RightOutlined, SafetyCertificateOutlined, ScanOutlined, SettingOutlined,
   SoundOutlined, StarOutlined, UndoOutlined, UsbOutlined, WarningOutlined,
 } from '@ant-design/icons';
 import OpenGate from './tools/OpenGate';
 import LutDirect from './tools/lut/LutDirect';
+import FirmwareUpdate from './tools/firmware/FirmwareUpdate';
+import Memory from './tools/memory/Memory';
 import { decodeAudio, MAX_SECONDS } from './tools/focus-sound/audio.mjs';
 import Waveform from './tools/focus-sound/Waveform';
 import { catalog, COMMON_PRESETS, localizePreset, orderedCatalog, soundName, soundNote } from './tools/sounds/catalog';
@@ -48,6 +50,8 @@ function MobileAppShell() {
     lut: t(lutView === 'guide' ? 'lut.guideTitle' : lutView === 'transfer' ? 'lut.transferTitle' : 'mobile.home.lutTitle'),
     formats: t('mobile.home.formatsTitle'),
     audio: t('mobile.home.audioTitle'),
+    firmware: t('mobile.home.firmwareTitle'),
+    memory: t('mobile.home.memoryTitle'),
     settings: t('settings.title'),
   };
 
@@ -452,6 +456,21 @@ function MobileAppShell() {
               badge={live.length ? t('mobile.home.audioBadge', { count: live.length }) : null}
               openTool={openTool}
             />}
+            {cameraModel.mobileTools.includes('firmware') && <MenuEntry
+              id="firmware"
+              icon={<SafetyCertificateOutlined />}
+              title={t('mobile.home.firmwareTitle')}
+              subtitle={t('mobile.home.firmwareSub')}
+              badge={device?.updateBypass?.readyToFlash ? t('mobile.home.firmwareBadge') : null}
+              openTool={openTool}
+            />}
+            {cameraModel.mobileTools.includes('memory') && <MenuEntry
+              id="memory"
+              icon={<DatabaseOutlined />}
+              title={t('mobile.home.memoryTitle')}
+              subtitle={t('mobile.home.memorySub')}
+              openTool={openTool}
+            />}
           </div>
 
           <div className="menu-card">
@@ -556,6 +575,48 @@ function MobileAppShell() {
             t('status.busy'),
             () => invokeNative('cancelFlashUnlock'),
           )}
+        />}
+
+        {/* 固件安全更新页 */}
+        {page === 'firmware' && <FirmwareUpdate
+          mobile
+          deviceState={device}
+          busy={isBusy}
+          checking={checking}
+          progress={progress}
+          onOpenConnect={() => openTool('camera')}
+          onRefreshDevice={() => refreshDevice(false)}
+          onPickFirmware={() => invokeNative('pickFirmware')}
+          onVerifyFirmware={opts => invokeNative('verifyFirmware', opts)}
+          onCopyFirmwareToSd={opts => invokeNative('copyFirmwareToSd', opts)}
+          onSetUpdateBypass={enable => runExclusive(
+            enable ? t('fw.unlockingLabel') : t('fw.restoringLabel'),
+            () => invokeNative('setUpdateBypass', { enable }),
+          )}
+        />}
+
+        {/* 内存诊断与校准备份页 */}
+        {page === 'memory' && <Memory
+          mobile
+          deviceState={device}
+          busy={isBusy}
+          progress={progress}
+          onOpenConnect={() => openTool('camera')}
+          onDumpCalibration={() => runExclusive(
+            t('mem.calBusyLabel'),
+            () => invokeNative('dumpCalibration'),
+            false,
+          )}
+          onDumpMemory={({ start, length, suggestedName }) => runExclusive(
+            t('mem.dumpBusyLabel', { kib: Math.round(length / 1024).toLocaleString() }),
+            () => invokeNative('dumpMemory', { start, length, suggestedName }),
+            false,
+          )}
+          onScanMemory={() => runExclusive(
+            t('status.busy'),
+            () => invokeNative('scanMemory'),
+          )}
+          onExportMemory={version => invokeNative('exportMemory', { version })}
         />}
 
         {/* 设置页 */}

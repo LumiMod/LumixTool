@@ -114,6 +114,10 @@ test('mobileApi encodes PCM, scans uncached memory, allocates slots, and renders
     const homeHtml = renderToStaticMarkup(React.createElement(MobileApp));
     assert.match(homeHtml, /片门全开解锁/);
     assert.match(homeHtml, /相机音效替换/);
+    assert.match(homeHtml, /固件安全更新/);
+    assert.match(homeHtml, /id="tool-firmware"/);
+    assert.match(homeHtml, /机身校准备份/);
+    assert.match(homeHtml, /id="tool-memory"/);
     assert.match(homeHtml, /给作者赞赏/);
     assert.match(homeHtml, /id="btnSupportAuthor"/);
 
@@ -148,6 +152,114 @@ test('mobileApi encodes PCM, scans uncached memory, allocates slots, and renders
     assert.match(audioHtml, /对焦提示音/);
     assert.match(audioHtml, /电子快门·单张/);
     assert.match(audioHtml, /自拍倒计时/);
+
+    globalThis.history = { state: { tool: 'firmware' } };
+    const mobileFwHtml = renderToStaticMarkup(React.createElement(MobileApp));
+    assert.match(mobileFwHtml, /id="fwSafeCheckCard"/);
+    assert.match(mobileFwHtml, /id="btnPickFirmware"/);
+    assert.match(mobileFwHtml, /id="fwBypassCard"/);
+    assert.match(mobileFwHtml, /id="fwConnectBtn"/);
+
+    globalThis.history = { state: { tool: 'memory' } };
+    const mobileMemHtml = renderToStaticMarkup(React.createElement(MobileApp));
+    assert.match(mobileMemHtml, /id="calibrationDumpCard"/);
+    assert.match(mobileMemHtml, /id="memConnectBtn"/);
+    assert.match(mobileMemHtml, /id="btnToggleAdvancedMem"/);
+
+    const { default: FirmwareUpdate } = await server.ssrLoadModule('/src/tools/firmware/FirmwareUpdate.jsx');
+    const fwReadyHtml = renderToStaticMarkup(React.createElement(FirmwareUpdate, {
+      mobile: true,
+      deviceState: {
+        connected: true,
+        body_version: '0x0290',
+        updateBypass: {
+          supported: true,
+          readyToFlash: true,
+          verifyBypassed: true,
+          switchOn: true,
+          menuUnlocked: true,
+          canRestore: true,
+          blockingGates: [],
+          safetyBlockingGates: [],
+          blockingGateDetails: [],
+          switchRaw: '0x0001',
+          codeRaw: '0xD021',
+          menuCodeRaw: '0x2102',
+        },
+      },
+    }));
+    assert.match(fwReadyHtml, /已就绪，现在可以拔线刷机/);
+    assert.match(fwReadyHtml, /id="btnRestoreFirmwareUpdate"/);
+
+    // Safe firmware shows "Copy to SD Card" button; unsafe firmware hides it
+    const fwSafeCopyHtml = renderToStaticMarkup(React.createElement(FirmwareUpdate, {
+      mobile: true,
+      onCopyFirmwareToSd: () => {},
+      initialVerifyResult: {
+        ok: true,
+        safe: true,
+        strict: false,
+        elapsedMs: 1200,
+        file: { path: 'content://mock/S5___V30.bin', name: 'S5___V30.bin', size: 90238464, sha256: 'a'.repeat(64) },
+        summary: { model: 'MC801', versionText: 'V3.0', stockCount: 47, totalComponents: 48, protectedRegionsOk: 47, protectedRegionsTotal: 47, modifiedComponents: [], failCount: 0, warnCount: 0, passCount: 18, isStockV29: false },
+        stages: [],
+        failures: [],
+        warnings: [],
+      },
+    }));
+    assert.match(fwSafeCopyHtml, /id="btnCopyFirmwareToSd"/);
+    assert.match(fwSafeCopyHtml, /拷贝到存储卡/);
+
+    const fwUnsafeCopyHtml = renderToStaticMarkup(React.createElement(FirmwareUpdate, {
+      mobile: true,
+      onCopyFirmwareToSd: () => {},
+      initialVerifyResult: {
+        ok: true,
+        safe: false,
+        strict: false,
+        elapsedMs: 500,
+        file: { path: 'content://mock/bad.bin', name: 'bad.bin', size: 90238464, sha256: 'b'.repeat(64) },
+        summary: { model: 'MC801', versionText: 'V3.0', stockCount: 46, totalComponents: 48, protectedRegionsOk: 46, protectedRegionsTotal: 47, modifiedComponents: [], failCount: 2, warnCount: 0, passCount: 10, isStockV29: false },
+        stages: [],
+        failures: ['bad'],
+        warnings: [],
+      },
+    }));
+    assert.doesNotMatch(fwUnsafeCopyHtml, /id="btnCopyFirmwareToSd"/);
+
+    const fwBlockedHtml = renderToStaticMarkup(React.createElement(FirmwareUpdate, {
+      mobile: true,
+      deviceState: {
+        connected: true,
+        body_version: '0x0290',
+        updateBypass: {
+          supported: true,
+          readyToFlash: false,
+          verifyBypassed: false,
+          switchOn: false,
+          menuUnlocked: false,
+          canRestore: false,
+          blockingGates: ['无线/网络标志 (0x88CC1C80=0x1)'],
+          safetyBlockingGates: ['无线/网络标志 (0x88CC1C80=0x1)'],
+          blockingGateDetails: [{ id: 'gate4', kind: 'safety', addr: '0x88CC1C80', value: '0x1' }],
+        },
+      },
+    }));
+    assert.match(fwBlockedHtml, /id="fwSafetyGateAlert"/);
+    assert.match(fwBlockedHtml, /id="btnUnlockFirmwareUpdate"[^>]*disabled/);
+
+    const { default: Memory } = await server.ssrLoadModule('/src/tools/memory/Memory.jsx');
+    const memUnverifiedHtml = renderToStaticMarkup(React.createElement(Memory, {
+      mobile: true,
+      deviceState: {
+        connected: true,
+        verified: false,
+        body_version: '0x0280',
+        soundTable: { ok: false, entries: [] },
+      },
+    }));
+    assert.match(memUnverifiedHtml, /id="calUnsupportedAlert"/);
+    assert.match(memUnverifiedHtml, /id="btnDumpCalibration"[^>]*disabled/);
 
     globalThis.history = { state: { tool: 'settings' } };
     const mobileSettingsHtml = renderToStaticMarkup(React.createElement(MobileApp));

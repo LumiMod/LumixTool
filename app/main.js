@@ -155,6 +155,32 @@ ipcMain.handle('verify-firmware', async (_event, filePath, options) => {
     return { ok: false, error: error.message || String(error) };
   }
 });
+ipcMain.handle('copy-firmware-to-sd', async (_event, options) => {
+  const sourcePath = options?.sourcePath;
+  const expectedSha256 = options?.expectedSha256;
+  const suggestedName = typeof options?.suggestedName === 'string' && options.suggestedName.trim()
+    ? path.basename(options.suggestedName.trim())
+    : 'S5___V30.bin';
+  if (typeof sourcePath !== 'string' || !path.isAbsolute(sourcePath)) {
+    return { ok: false, error: '无效的源固件文件路径。' };
+  }
+  const picked = await dialog.showSaveDialog(win, {
+    title: '选择存储卡根目录保存固件',
+    defaultPath: suggestedName,
+    filters: [
+      { name: 'LUMIX 固件文件', extensions: ['bin', 'upd', 'BIN', 'UPD'] },
+      { name: '所有文件', extensions: ['*'] },
+    ],
+  });
+  if (picked.canceled || !picked.filePath) {
+    return { ok: true, canceled: true };
+  }
+  return runtime.copyFirmwareToSd({
+    sourcePath,
+    destPath: picked.filePath,
+    expectedSha256,
+  });
+});
 ipcMain.handle('read-file', async (_event, filename) => {
   if (typeof filename !== 'string' || !path.isAbsolute(filename)) throw new Error('无效的文件路径。');
   const stat = await fs.promises.stat(filename);

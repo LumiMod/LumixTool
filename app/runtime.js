@@ -5,7 +5,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { StringDecoder } = require('node:string_decoder');
 const { DriverManager, DRIVER_SCENARIOS, DRIVER_RESULTS } = require('./driver');
-const { verifyFirmwareFile } = require('./firmware-safety');
+const { EXPECTED_FILE_SIZE, verifyFirmwareFile } = require('./firmware-safety');
 const mockTable = require('./mock-sound-table.json');
 const { START, END, BLOCK, TAIL_BYTES, validMap, liveRegions, planAllocation, markRange, mockMemoryMap, hexAddress } = require('./memory.mjs');
 const SCRATCH_VIRTUAL = START - 0x80000000;
@@ -683,6 +683,92 @@ class Runtime {
       allowPartitions: Array.isArray(options?.allowPartitions) ? options.allowPartitions : [],
       lang: typeof options?.lang === 'string' ? options.lang : 'zh',
     });
+  }
+
+  async copyFirmwareToSd({ sourcePath, destPath, expectedSha256 } = {}) {
+    if (typeof sourcePath !== 'string' || !path.isAbsolute(sourcePath)) {
+      return { ok: false, error: '无效的源固件文件路径。' };
+    }
+    if (typeof destPath !== 'string' || !path.isAbsolute(destPath)) {
+      return { ok: false, error: '请选择有效的存储卡保存路径。' };
+    }
+    if (typeof expectedSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(expectedSha256)) {
+      return { ok: false, error: '请先完成固件安全检测后再拷贝到存储卡。' };
+    }
+    const resolvedSrc = path.resolve(sourcePath);
+    const resolvedDest = path.resolve(destPath);
+    if (resolvedSrc.toLowerCase() === resolvedDest.toLowerCase()) {
+      return { ok: false, error: '目标位置不能与原固件文件相同，请选择存储卡根目录保存。' };
+    }
+    let stat;
+    try {
+      stat = await fs.promises.stat(resolvedSrc);
+    } catch {
+      return { ok: false, error: `找不到源固件文件：${resolvedSrc}` };
+    }
+    if (!stat.isFile() || stat.size !== EXPECTED_FILE_SIZE) {
+      return { ok: false, error: '源固件文件大小异常，请重新校验后再拷贝。' };
+    }
+
+    const t0 = Date.now();
+    const tmpPath = `${resolvedDest}.lumixtmp`;
+    const totalKib = Math.max(1, Math.floor(stat.size / 1024));
+    const hash = crypto.createHash('sha256');
+    let copied = 0;
+    let lastReport = 0;
+    let srcHandle = null;
+    let dstHandle = null;
+    this.progressPhase = 'copy-firmware';
+    try {
+      await fs.promises.mkdir(path.dirname(resolvedDest), { recursive: true });
+      this.emitProgress({ done: 0, total: totalKib });
+      srcHandle = await fs.promises.open(resolvedSrc, 'r');
+      dstHandle = await fs.promises.open(tmpPath, 'w');
+      const chunk = Buffer.allocUnsafe(256 * 1024);
+      while (true) {
+        const { bytesRead } = await srcHandle.read(chunk, 0, chunk.length, null);
+        if (bytesRead <= 0) break;
+        const slice = bytesRead === chunk.length ? chunk : chunk.subarray(0, bytesRead);
+        await dstHandle.write(slice, 0, slice.length, null);
+        hash.update(slice);
+        copied += bytesRead;
+        if (copied - lastReport >= 1024 * 1024 || copied >= stat.size) {
+          lastReport = copied;
+          this.emitProgress({ done: Math.min(totalKib, Math.floor(copied / 1024)), total: totalKib });
+        }
+      }
+      await dstHandle.sync();
+      await dstHandle.close();
+      dstHandle = null;
+      await srcHandle.close();
+      srcHandle = null;
+
+      const actualSha = hash.digest('hex');
+      if (copied !== EXPECTED_FILE_SIZE || actualSha !== expectedSha256.toLowerCase()) {
+        try { fs.unlinkSync(tmpPath); } catch {}
+        return { ok: false, error: '源固件在拷贝期间发生变化（SHA-256 不一致），已取消保存。' };
+      }
+      await fs.promises.rename(tmpPath, resolvedDest);
+      const destName = path.basename(resolvedDest);
+      const hasConflictMc801e = destName.toLowerCase() === 'mc801.upd'
+        && fs.existsSync(path.join(path.dirname(resolvedDest), 'MC801e.upd'));
+      return {
+        ok: true,
+        path: resolvedDest,
+        fileName: destName,
+        bytes: copied,
+        sha256: actualSha,
+        hasConflictMc801e,
+        elapsedMs: Date.now() - t0,
+      };
+    } catch (error) {
+      if (dstHandle) { try { await dstHandle.close(); } catch {} }
+      if (srcHandle) { try { await srcHandle.close(); } catch {} }
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+      return { ok: false, error: error.message || String(error) };
+    } finally {
+      this.progressPhase = null;
+    }
   }
 
   renameSound({ version, index, label } = {}) {

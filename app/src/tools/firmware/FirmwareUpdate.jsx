@@ -3,9 +3,9 @@ import {
   Progress, Space, Spin, Steps, Tag, Typography,
 } from 'antd';
 import {
-  CheckCircleOutlined, CloseCircleOutlined, FileProtectOutlined,
-  FolderOpenOutlined, InfoCircleOutlined, ReloadOutlined,
-  SafetyCertificateOutlined, UndoOutlined, UnlockOutlined, WarningOutlined,
+  CheckCircleFilled, CheckCircleOutlined, CloseCircleOutlined, CloseOutlined, DownOutlined, FileProtectOutlined,
+  FolderOpenOutlined, InfoCircleOutlined, QuestionCircleOutlined, ReloadOutlined,
+  SafetyCertificateOutlined, SaveOutlined, UndoOutlined, UnlockOutlined, UpOutlined, UsbOutlined, WarningOutlined,
 } from '@ant-design/icons';
 import { useState } from 'react';
 import { useI18n } from '../../i18n';
@@ -43,7 +43,39 @@ function switchTagColor(sw, isStockV29) {
   return sw.ok ? 'success' : 'error';
 }
 
-export default function FirmwareUpdate({ device, navigate }) {
+export default function FirmwareUpdate({
+  mobile = false,
+  device = null,
+  navigate = null,
+  deviceState = null,
+  busy = false,
+  checking = false,
+  progress = null,
+  initialVerifyResult = null,
+  onOpenConnect = null,
+  onRefreshDevice = null,
+  onPickFirmware = null,
+  onVerifyFirmware = null,
+  onCopyFirmwareToSd = null,
+  onSetUpdateBypass = null,
+} = {}) {
+  if (!mobile) return <DesktopFirmwareUpdate device={device} navigate={navigate} />;
+  return <MobileFirmwareUpdate
+    deviceState={deviceState}
+    busy={busy}
+    checking={checking}
+    progress={progress}
+    initialVerifyResult={initialVerifyResult}
+    onOpenConnect={onOpenConnect}
+    onRefreshDevice={onRefreshDevice}
+    onPickFirmware={onPickFirmware}
+    onVerifyFirmware={onVerifyFirmware}
+    onCopyFirmwareToSd={onCopyFirmwareToSd}
+    onSetUpdateBypass={onSetUpdateBypass}
+  />;
+}
+
+function DesktopFirmwareUpdate({ device, navigate }) {
   const { lang, t } = useI18n();
   const { api, device: cameraInfo = {}, busy, progress, locked, checking, env } = device || {};
 
@@ -55,6 +87,9 @@ export default function FirmwareUpdate({ device, navigate }) {
   const [verifyError, setVerifyError] = useState('');
   const [verifyResult, setVerifyResult] = useState(null);
   const [dragOver, setDragOver] = useState(false);
+  const [copyingSd, setCopyingSd] = useState(false);
+  const [copySdResult, setCopySdResult] = useState(null);
+  const [copySdError, setCopySdError] = useState('');
 
   // --- Camera RAM firmware-update unlock state ---
   const [bypassError, setBypassError] = useState('');
@@ -74,6 +109,8 @@ export default function FirmwareUpdate({ device, navigate }) {
     if (!api?.verifyFirmware || !filePath || verifying) return;
     setVerifying(true);
     setVerifyError('');
+    setCopySdResult(null);
+    setCopySdError('');
     if (meta) setSelectedFile(meta);
     try {
       const res = await api.verifyFirmware(filePath, { strict, requireGate: needGate, lang });
@@ -130,6 +167,29 @@ export default function FirmwareUpdate({ device, navigate }) {
     setRequireGate(next);
     if (selectedFile?.path && !verifying) {
       await runVerify(selectedFile.path, strictMode, selectedFile, next);
+    }
+  }
+
+  async function handleCopyFirmwareToSd() {
+    if (!api?.copyFirmwareToSd || !verifyResult?.safe || copyingSd || verifying) return;
+    const sourcePath = verifyResult.file?.path || selectedFile?.path;
+    const expectedSha256 = verifyResult.file?.sha256;
+    if (!sourcePath || !expectedSha256) return;
+    setCopyingSd(true);
+    setCopySdError('');
+    try {
+      const res = await api.copyFirmwareToSd({
+        sourcePath,
+        suggestedName: verifyResult.file?.name || selectedFile?.name || 'S5___V30.bin',
+        expectedSha256,
+      });
+      if (!res || res.canceled) return;
+      if (res.ok) setCopySdResult(res);
+      else setCopySdError(res.error || t('fw.copySdFailed'));
+    } catch (err) {
+      setCopySdError(err.message || String(err));
+    } finally {
+      setCopyingSd(false);
     }
   }
 
@@ -316,6 +376,36 @@ export default function FirmwareUpdate({ device, navigate }) {
                 {verifyResult.strict && verifyResult.warnings.map((item, idx) => <li key={`w-${idx}`}>[STRICT WARN] {item}</li>)}
               </ul>}
         />
+
+        {verifyResult.safe && api?.copyFirmwareToSd && <div style={{ marginTop: 12 }}>
+          <Space wrap align="center">
+            <Button
+              id="btnCopyFirmwareToSd"
+              type="primary"
+              icon={<SaveOutlined />}
+              loading={copyingSd}
+              disabled={verifying || copyingSd}
+              onClick={handleCopyFirmwareToSd}
+            >
+              {copyingSd ? t('fw.copySdBusy') : t('fw.copySdBtn')}
+            </Button>
+          </Space>
+          {copyingSd && progress?.phase === 'copy-firmware' && progress.total > 0 && (
+            <Progress percent={Math.min(100, Math.round((progress.done / progress.total) * 100))} status="active" style={{ marginTop: 10 }} />
+          )}
+          {copySdError && <Alert type="error" showIcon style={{ marginTop: 10 }} title={t('fw.copySdFailed')} description={copySdError} />}
+          {copySdResult?.ok && <Alert
+            id="fwCopySdDone"
+            type="success"
+            showIcon
+            style={{ marginTop: 10 }}
+            title={t('fw.copySdDoneTitle')}
+            description={<>
+              <div>{t('fw.copySdDoneDesc', { file: copySdResult.fileName || copySdResult.path })}</div>
+              {copySdResult.hasConflictMc801e && <div style={{ marginTop: 6 }}>{t('fw.copySdConflictMc801e')}</div>}
+            </>}
+          />}
+        </div>}
 
         <Descriptions column={2} size="small" bordered style={{ marginTop: 14 }} items={[
           { key: 'file', label: t('fw.metaFile'), children: verifyResult.file.name || '—' },
@@ -508,4 +598,554 @@ export default function FirmwareUpdate({ device, navigate }) {
       {working && <Paragraph type="secondary" style={{ margin: '12px 0 0' }}>{t('fw.keepUsb')}</Paragraph>}
     </Card>
   </Flex>;
+}
+
+function MobileFirmwareUpdate({
+  deviceState,
+  busy,
+  checking,
+  progress,
+  initialVerifyResult = null,
+  onOpenConnect,
+  onRefreshDevice,
+  onPickFirmware,
+  onVerifyFirmware,
+  onCopyFirmwareToSd,
+  onSetUpdateBypass,
+}) {
+  const { lang, t } = useI18n();
+  const [helpTopic, setHelpTopic] = useState(null); // null | 'warn' | 'checker' | 'bypass'
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [strictMode, setStrictMode] = useState(false);
+  const [requireGate, setRequireGate] = useState(false);
+  const [selectedFile, setSelectedFile] = useState(initialVerifyResult?.file || null);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyError, setVerifyError] = useState('');
+  const [verifyResult, setVerifyResult] = useState(initialVerifyResult);
+  const [copyingSd, setCopyingSd] = useState(false);
+  const [copySdResult, setCopySdResult] = useState(null);
+  const [copySdError, setCopySdError] = useState('');
+  const [confirmRestore, setConfirmRestore] = useState(false);
+  const [bypassError, setBypassError] = useState('');
+
+  const bypass = deviceState?.updateBypass;
+  const connected = !!deviceState?.connected && !deviceState?.error;
+  const supported = !!bypass?.supported;
+  const safetyGates = formatGates(bypass, t, 'safety');
+  const hasSafetyBlocking = safetyGates.length > 0;
+  const readyToFlash = !!bypass?.readyToFlash && !hasSafetyBlocking;
+  const canRestore = !!bypass?.canRestore;
+  const working = busy && (progress?.phase === 'update-bypass' || progress?.phase === 'update-restore');
+  const totalSteps = progress?.total || (progress?.phase === 'update-restore' ? 3 : 6);
+  const percent = working ? Math.min(100, Math.round(((progress?.done || 0) / totalSteps) * 100)) : 0;
+  const copyPct = copyingSd && progress?.phase === 'copy-firmware' && progress.total > 0
+    ? Math.min(100, Math.round((progress.done / progress.total) * 100))
+    : 0;
+
+  async function runVerify(fileMeta, strict = strictMode, needGate = requireGate) {
+    const uri = fileMeta?.uri || fileMeta?.path;
+    if (!onVerifyFirmware || !uri || verifying) return;
+    setVerifying(true);
+    setVerifyError('');
+    setCopySdResult(null);
+    setCopySdError('');
+    setSelectedFile(fileMeta);
+    try {
+      const res = await onVerifyFirmware({
+        uri,
+        name: fileMeta.name || '',
+        strict,
+        requireGate: needGate,
+        lang,
+      });
+      if (!res?.ok) {
+        setVerifyResult(null);
+        setVerifyError(res?.error || t('fw.verifyFailed'));
+      } else {
+        setVerifyResult(res);
+      }
+    } catch (err) {
+      setVerifyResult(null);
+      setVerifyError(err.message || String(err));
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  async function handlePickFirmware() {
+    if (verifying) return;
+    if (!onPickFirmware) {
+      setVerifyError(t('mobile.fw.needAndroid'));
+      return;
+    }
+    setVerifyError('');
+    try {
+      const picked = await onPickFirmware();
+      if (!picked || picked.canceled) return;
+      if (!picked.ok || !picked.uri) {
+        setVerifyError(picked.error || t('fw.verifyFailed'));
+        return;
+      }
+      await runVerify(picked, strictMode, requireGate);
+    } catch (err) {
+      setVerifyError(err.message || String(err));
+    }
+  }
+
+  async function handleToggleStrict(event) {
+    const next = event.target.checked;
+    setStrictMode(next);
+    if ((selectedFile?.uri || selectedFile?.path) && !verifying) {
+      await runVerify(selectedFile, next, requireGate);
+    }
+  }
+
+  async function handleToggleRequireGate(event) {
+    const next = event.target.checked;
+    setRequireGate(next);
+    if ((selectedFile?.uri || selectedFile?.path) && !verifying) {
+      await runVerify(selectedFile, strictMode, next);
+    }
+  }
+
+  async function handleMobileCopyToSd() {
+    if (!onCopyFirmwareToSd || !verifyResult?.safe || copyingSd || verifying) return;
+    const sourceUri = selectedFile?.uri || verifyResult.file?.path;
+    const expectedSha256 = verifyResult.file?.sha256;
+    if (!sourceUri || !expectedSha256) return;
+    setCopyingSd(true);
+    setCopySdError('');
+    try {
+      const res = await onCopyFirmwareToSd({
+        sourceUri,
+        suggestedName: verifyResult.file?.name || selectedFile?.name || 'S5___V30.bin',
+        expectedSha256,
+      });
+      if (!res || res.canceled) return;
+      if (res.ok) setCopySdResult(res);
+      else setCopySdError(res.error || t('fw.copySdFailed'));
+    } catch (err) {
+      setCopySdError(err.message || String(err));
+    } finally {
+      setCopyingSd(false);
+    }
+  }
+
+  async function runUnlock(enable) {
+    if (!onSetUpdateBypass || busy) return;
+    setConfirmRestore(false);
+    setBypassError('');
+    try {
+      const res = await onSetUpdateBypass(enable);
+      if (!res?.ok) setBypassError(res?.error || t('fw.opFailed'));
+    } catch (err) {
+      setBypassError(err.message || String(err));
+    }
+  }
+
+  const verifyDesc = verifyResult?.summary;
+  const switches = verifyDesc?.switches;
+
+  const verifyBadgeClass = verifying
+    ? 'm-pill is-info'
+    : verifyResult
+      ? (verifyResult.safe
+        ? (verifyResult.warnings.length > 0 ? 'm-pill is-warn' : 'm-pill is-ok')
+        : 'm-pill is-err')
+      : 'm-pill';
+  const verifyBadgeText = verifying
+    ? t('fw.verifyingTag')
+    : verifyResult
+      ? (verifyResult.safe ? t('mobile.fw.safeTitle') : t('mobile.fw.unsafeTitle'))
+      : t('fw.offlineReady');
+
+  const bypassBadgeClass = !connected
+    ? 'm-pill'
+    : !supported || hasSafetyBlocking
+      ? 'm-pill is-err'
+      : readyToFlash
+        ? 'm-pill is-ok'
+        : 'm-pill is-warn';
+  const bypassBadgeText = !connected
+    ? t('status.disconnected')
+    : !supported
+      ? t('fw.unsupported')
+      : hasSafetyBlocking
+        ? t('fw.menuBtnGray')
+        : readyToFlash
+          ? t('mobile.home.firmwareBadge')
+          : t('fw.stateLocked');
+
+  return <section className="stack" aria-label={t('mobile.home.firmwareTitle')}>
+    {/* Single-line safety banner with tap-to-open detail icon */}
+    <button
+      id="fwWarningAlert"
+      type="button"
+      className="m-tip-bar is-warn"
+      onClick={() => setHelpTopic('warn')}
+    >
+      <WarningOutlined />
+      <span>{t('mobile.fw.tipShort')}</span>
+      <InfoCircleOutlined className="m-tip-bar__info" />
+    </button>
+
+    {/* Step 1: Check Firmware Safety (Offline) */}
+    <div id="fwSafeCheckCard" className="white-card">
+      <div className="card-head">
+        <div className="card-head__left">
+          <strong>{t('mobile.fw.step1Head')}</strong>
+          <button
+            type="button"
+            className="m-help-btn"
+            aria-label={t('fw.checkerTitle')}
+            onClick={() => setHelpTopic('checker')}
+          >
+            <QuestionCircleOutlined />
+          </button>
+        </div>
+        <span className={verifyBadgeClass}>{verifyBadgeText}</span>
+      </div>
+
+      <p className="m-subcopy">
+        {selectedFile
+          ? `${selectedFile.name}${Number.isFinite(selectedFile.size) ? ` · ${(selectedFile.size / 1048576).toFixed(1)} MB` : ''}`
+          : t('mobile.fw.step1Desc')}
+      </p>
+
+      <div className="btn-row" style={{ marginTop: 12 }}>
+        <button
+          id="btnPickFirmware"
+          type="button"
+          className={selectedFile ? 'ghost-btn' : 'primary-btn'}
+          disabled={verifying}
+          onClick={handlePickFirmware}
+        >
+          <FolderOpenOutlined />
+          {verifying ? t('fw.verifyingTag') : selectedFile ? t('fw.pickAnother') : t('fw.pickFile')}
+        </button>
+        {(selectedFile?.uri || selectedFile?.path) && <button
+          id="btnReverifyFirmware"
+          type="button"
+          className="ghost-btn"
+          disabled={verifying}
+          onClick={() => runVerify(selectedFile, strictMode, requireGate)}
+        >
+          <ReloadOutlined spin={verifying} />
+          {t('fw.reverify')}
+        </button>}
+      </div>
+
+      {verifying && <div className="notice-bar is-ok" role="status" style={{ marginTop: 12 }}>
+        <ReloadOutlined spin />
+        <span>{t('fw.verifyingDesc')}</span>
+      </div>}
+
+      {verifyError && <div className="notice-bar is-error" role="alert" style={{ marginTop: 12 }}>
+        <WarningOutlined />
+        <span>{verifyError}</span>
+      </div>}
+
+      {verifyResult && !verifying && <div id="fwVerifyResult" style={{ marginTop: 12 }}>
+        <div
+          role="status"
+          className={'notice-bar ' + (verifyResult.safe
+            ? (verifyResult.warnings.length > 0 ? 'is-warn' : 'is-ok')
+            : 'is-error')}
+        >
+          {verifyResult.safe ? <CheckCircleFilled /> : <WarningOutlined />}
+          <div className="notice-copy">
+            <strong>
+              {verifyResult.safe
+                ? t(verifyDesc.isStockV29 ? 'mobile.fw.safeStockTitle' : 'mobile.fw.safeTitle')
+                : t('mobile.fw.unsafeTitle')}
+            </strong>
+            <span>
+              {verifyResult.safe
+                ? t(verifyDesc.isStockV29 ? 'mobile.fw.safeStockDesc' : 'mobile.fw.safeDesc')
+                : t('mobile.fw.unsafeDesc', {
+                    count: verifyDesc.failCount + (verifyResult.strict ? verifyDesc.warnCount : 0),
+                  })}
+            </span>
+          </div>
+        </div>
+
+        <div className="kv-list" style={{ marginTop: 10 }}>
+          <div>
+            <span>{t('mobile.fw.modelLabel')}</span>
+            <strong>{`${verifyDesc.model === 'MC801' ? 'DC-S5' : (verifyDesc.model || '—')} · ${verifyDesc.versionText || '—'}`}</strong>
+          </div>
+          <div>
+            <span>{t('mobile.fw.statusLabel')}</span>
+            <strong>
+              {verifyResult.safe
+                ? t('mobile.fw.passShort', { sec: (verifyResult.elapsedMs / 1000).toFixed(1) })
+                : t('mobile.fw.failShort', { count: verifyDesc.failCount + (verifyResult.strict ? verifyDesc.warnCount : 0) })}
+            </strong>
+          </div>
+        </div>
+
+        {verifyResult.safe && onCopyFirmwareToSd && <>
+          <button
+            id="btnCopyFirmwareToSd"
+            type="button"
+            className="primary-btn"
+            style={{ marginTop: 12 }}
+            disabled={verifying || copyingSd}
+            onClick={handleMobileCopyToSd}
+          >
+            <SaveOutlined />{copyingSd ? t('fw.copySdBusy') : t('fw.copySdBtn')}
+          </button>
+
+          {copyingSd && <div className="progress-card" role="status" style={{ marginTop: 10 }}>
+            <div className="progress-card__head">
+              <span>{t('fw.copySdBusy')}</span>
+              <span>{copyPct}%</span>
+            </div>
+            <div className="progress-track"><div style={{ width: `${copyPct}%` }} /></div>
+          </div>}
+
+          {copySdError && <div className="notice-bar is-error" role="alert" style={{ marginTop: 10 }}>
+            <WarningOutlined />
+            <span>{copySdError}</span>
+          </div>}
+
+          {copySdResult?.ok && <div id="fwCopySdDone" className="notice-bar is-ok" role="status" style={{ marginTop: 10 }}>
+            <CheckCircleFilled />
+            <div className="notice-copy">
+              <strong>{t('fw.copySdDoneTitle')}</strong>
+              <span>{t('fw.copySdDoneDesc', { file: copySdResult.fileName || verifyResult.file.name })}</span>
+            </div>
+          </div>}
+        </>}
+      </div>}
+    </div>
+
+    {/* Step 2: One-Click Camera Unlock */}
+    <div id="fwBypassCard" className="white-card">
+      <div className="card-head">
+        <div className="card-head__left">
+          <strong>{t('mobile.fw.step2Head')}</strong>
+          <button
+            type="button"
+            className="m-help-btn"
+            aria-label={t('fw.stepsTitle')}
+            onClick={() => setHelpTopic('bypass')}
+          >
+            <QuestionCircleOutlined />
+          </button>
+        </div>
+        <span id="fwBypassState" className={bypassBadgeClass}>{bypassBadgeText}</span>
+      </div>
+
+      {!connected && <>
+        <p className="m-subcopy">{t('mobile.fw.needConnect')}</p>
+        <button
+          id="fwConnectBtn"
+          type="button"
+          className="primary-btn"
+          style={{ marginTop: 12 }}
+          disabled={busy}
+          onClick={() => onOpenConnect?.()}
+        >
+          <UsbOutlined />{t('og.connectFirst')}
+        </button>
+      </>}
+
+      {connected && !supported && <div className="notice-bar is-error" role="alert">
+        <WarningOutlined />
+        <span>{t('og.only29')}</span>
+      </div>}
+
+      {connected && supported && <>
+        {hasSafetyBlocking && <div id="fwSafetyGateAlert" className="notice-bar is-warn" role="alert" style={{ marginBottom: 12 }}>
+          <WarningOutlined />
+          <span>{t('mobile.fw.wirelessBlock')}</span>
+        </div>}
+
+        {readyToFlash ? (
+          <div className="notice-bar is-ok" role="status">
+            <CheckCircleFilled />
+            <div className="notice-copy">
+              <strong>{t('mobile.fw.readyTitle')}</strong>
+              <span>{t('mobile.fw.readyDesc')}</span>
+            </div>
+          </div>
+        ) : (
+          <p className="m-subcopy">{t('mobile.fw.lockedDesc')}</p>
+        )}
+
+        {working && <div className="progress-card" role="status" style={{ marginTop: 12 }}>
+          <div className="progress-card__head">
+            <span>{progress?.phase === 'update-restore' ? t('fw.restoringLabel') : t('fw.unlockingLabel')}</span>
+            <span>{percent}%</span>
+          </div>
+          <div className="progress-track"><div style={{ width: `${percent}%` }} /></div>
+        </div>}
+
+        <div className="stack" style={{ marginTop: 12, gap: 10 }}>
+          {!readyToFlash && <button
+            id="btnUnlockFirmwareUpdate"
+            type="button"
+            className="primary-btn"
+            disabled={busy || hasSafetyBlocking}
+            onClick={() => runUnlock(true)}
+          >
+            <UnlockOutlined />{working ? t('fw.unlockingLabel') : t('mobile.fw.unlockBtn')}
+          </button>}
+
+          {(hasSafetyBlocking || canRestore) && <div className="btn-row">
+            <button
+              id="btnCheckFirmwareUpdate"
+              type="button"
+              className="ghost-btn"
+              disabled={busy || checking}
+              onClick={() => onRefreshDevice?.()}
+            >
+              <ReloadOutlined spin={checking} />{t('mobile.fw.refreshBtn')}
+            </button>
+            {canRestore && !confirmRestore && <button
+              id="btnRestoreFirmwareUpdate"
+              type="button"
+              className="ghost-btn"
+              disabled={busy}
+              onClick={() => setConfirmRestore(true)}
+            >
+              <UndoOutlined />{t('mobile.fw.restoreBtn')}
+            </button>}
+          </div>}
+
+          {canRestore && confirmRestore && <div className="confirm-bar">
+            <span>{t('mobile.fw.restoreAsk')}</span>
+            <div>
+              <button
+                id="btnConfirmRestoreFirmware"
+                type="button"
+                className="primary-btn is-compact"
+                disabled={busy}
+                onClick={() => runUnlock(false)}
+              >{t('mobile.audio.confirm')}</button>
+              <button
+                type="button"
+                className="ghost-btn is-compact"
+                disabled={busy}
+                onClick={() => setConfirmRestore(false)}
+              >{t('lut.cancel')}</button>
+            </div>
+          </div>}
+        </div>
+      </>}
+
+      {bypassError && <div className="notice-bar is-error" role="alert" style={{ marginTop: 12 }}>
+        <WarningOutlined />
+        <span>{bypassError}</span>
+      </div>}
+    </div>
+
+    {/* Quiet collapsible advanced options & technical report (for power users) */}
+    <div className="quiet-footer">
+      <button
+        type="button"
+        className="text-link"
+        aria-expanded={showAdvanced}
+        onClick={() => setShowAdvanced(v => !v)}
+      >
+        {showAdvanced ? t('mobile.fw.advOpen') : t('mobile.fw.advClosed')}
+      </button>
+
+      {showAdvanced && <div className="white-card adv-box">
+        <div className="m-check-group" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
+          <label className="m-check-row">
+            <input id="chkStrictVerify" type="checkbox" checked={strictMode} disabled={verifying} onChange={handleToggleStrict} />
+            <span>{t('fw.strictMode')}</span>
+          </label>
+          <label className="m-check-row">
+            <input id="chkRequireGate" type="checkbox" checked={requireGate} disabled={verifying} onChange={handleToggleRequireGate} />
+            <span>{t('fw.requireGate')}</span>
+          </label>
+        </div>
+
+        {verifyResult && !verifying && <>
+          <div className="kv-list" style={{ marginTop: 12 }}>
+            <div><span>{t('fw.metaCrc')}</span><strong className="m-mono">{verifyDesc.crc32 || '—'}</strong></div>
+            <div><span>{t('fw.metaComponents')}</span><strong>{`${verifyDesc.stockCount}/${verifyDesc.totalComponents}`}</strong></div>
+            <div><span>{t('fw.metaProtected')}</span><strong>{`${verifyDesc.protectedRegionsOk}/${verifyDesc.protectedRegionsTotal}`}</strong></div>
+            {switches?.ecdsa && <div className="kv-stack">
+              <span>{t('fw.metaSwitches')}</span>
+              <div className="m-chip-row">
+                <span className={'m-pill is-' + (switches.ecdsa.state === 'unlocked' ? 'ok' : switches.ecdsa.ok ? 'warn' : 'err')}>ECDSA {switches.ecdsa.raw}</span>
+                <span className={'m-pill is-' + (switches.uiBtn.state === 'unlocked' ? 'ok' : switches.uiBtn.ok ? 'warn' : 'err')}>UI {switches.uiBtn.raw}</span>
+                <span className={'m-pill is-' + (switches.updVer.state === 'unlocked' ? 'ok' : switches.updVer.ok ? 'warn' : 'err')}>VER {switches.updVer.raw}</span>
+                {switches.subVer && <span className={'m-pill is-' + (switches.subVer.ok ? 'ok' : 'err')}>SUB {switches.subVer.raw}</span>}
+              </div>
+            </div>}
+            <div className="kv-stack">
+              <span>SHA-256</span>
+              <code className="m-hash">{verifyResult.file.sha256}</code>
+            </div>
+          </div>
+
+          <div className="m-stages">
+            {verifyResult.stages.map(stage => <div key={stage.id} className="m-stage">
+              <strong className="m-stage__title">{stage.title}</strong>
+              <ul className="m-stage__list">
+                {stage.checks.map((chk, idx) => {
+                  const badgeTone = chk.status === 'pass' ? 'ok' : chk.status === 'fail' ? 'err' : chk.status === 'warn' ? 'warn' : 'info';
+                  const label = (CHECK_STATUS_META[chk.status] || CHECK_STATUS_META.info).label;
+                  return <li key={idx}>
+                    <span className={`m-pill is-${badgeTone}`}>{label}</span>
+                    <span className="m-wrap">{chk.message}</span>
+                  </li>;
+                })}
+              </ul>
+            </div>)}
+          </div>
+        </>}
+
+        {connected && supported && <p className="m-addr-note">
+          switch {bypass.switchRaw || '—'} · code {bypass.codeRaw || '—'} · menu {bypass.menuCodeRaw || '—'}
+        </p>}
+      </div>}
+    </div>
+
+    {/* Tap-to-open Help Modal */}
+    {helpTopic && <div className="m-help-overlay" role="dialog" aria-modal="true" onClick={() => setHelpTopic(null)}>
+      <div className="m-help-sheet" onClick={e => e.stopPropagation()}>
+        <div className="m-help-sheet__head">
+          <strong>
+            {helpTopic === 'warn'
+              ? t('fw.warnTitle')
+              : helpTopic === 'checker'
+                ? t('fw.checkerTitle')
+                : t('fw.stepsTitle')}
+          </strong>
+          <button type="button" className="m-help-close" aria-label={t('lut.done')} onClick={() => setHelpTopic(null)}>
+            <CloseOutlined />
+          </button>
+        </div>
+
+        {helpTopic === 'warn' && <ul className="m-bullet-list">
+          <li>{t('fw.warnRisk')}</li>
+          <li><strong>{t('fw.warnBatteryHead')}</strong>{t('fw.warnBatteryBody')}</li>
+          <li><strong>{t('fw.warnVerifyHead')}</strong>{t('fw.warnVerifyBody')}</li>
+          <li><strong>{t('fw.warnCh4Head')}</strong>{t('fw.warnCh4Body')}</li>
+        </ul>}
+
+        {helpTopic === 'checker' && <div className="m-help-body">
+          <p>{t('fw.checkerNote')}</p>
+          <p>{t('fw.dropSub')}</p>
+        </div>}
+
+        {helpTopic === 'bypass' && <ol className="m-steps-list">
+          <li><p>{t('mobile.fw.g1')}</p></li>
+          <li><p>{t('mobile.fw.g2')}</p></li>
+          <li><p>{t('mobile.fw.g3')}</p></li>
+          <li><p>{t('mobile.fw.g4')}</p></li>
+        </ol>}
+
+        <button type="button" className="primary-btn" style={{ marginTop: 16 }} onClick={() => setHelpTopic(null)}>
+          {t('lut.done')}
+        </button>
+      </div>
+    </div>}
+  </section>;
 }

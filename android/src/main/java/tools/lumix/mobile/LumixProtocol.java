@@ -3,15 +3,21 @@ package tools.lumix.mobile;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /**
  * Pure protocol, safety-guard, sound-table, scratch-scanner, and S5-unlocker logic
@@ -260,10 +266,77 @@ public final class LumixProtocol {
     public static final long LUT_VA_ID_ADDR = 0x88BDC330L;
     public static final long LUT_SLOTS_PTR_ADDR = 0x88A9D47CL;
 
+    // Physical DRAM & Calibration EEPROM Backup (MC801 FW 2.9 verified)
+    public static final long DRAM_START = 0x80000000L;
+    public static final long DRAM_END = 0xA0000000L;
+    public static final long MAX_DUMP_BYTES = 64L * 1024L * 1024L;
+    public static final long CALIBRATION_START = 0x862A0000L;
+    public static final int CALIBRATION_LENGTH = 0x80000;
+    public static final int IDENTIFY_AREA = 0x20;
+    public static final int IDENTIFY_FIRST = 0x3F80;
+    public static final int IDENTIFY_LAST = 0x3F8F;
+
+    public static final class CalibrationPartition {
+        public final String id;
+        public final String file;
+        public final int offset;
+        public final long start;
+        public final int length;
+        public final String label;
+
+        CalibrationPartition(String id, String file, int offset, long start, int length, String label) {
+            this.id = id;
+            this.file = file;
+            this.offset = offset;
+            this.start = start;
+            this.length = length;
+            this.label = label;
+        }
+    }
+
+    public static final CalibrationPartition[] CALIBRATION_PARTITIONS = {
+            new CalibrationPartition("eep_ow_a", "eep_ow_a_0x862A0000.bin", 0x00000, 0x862A0000L, 0x20000, "用户覆写区 A (eep_ow_a)"),
+            new CalibrationPartition("eep_ow_b", "eep_ow_b_0x862C0000.bin", 0x20000, 0x862C0000L, 0x20000, "用户覆写区 B (eep_ow_b)"),
+            new CalibrationPartition("eep_adj",  "eep_adj_0x862E0000.bin",  0x40000, 0x862E0000L, 0x20000, "工厂校准区 (eep_adj)"),
+            new CalibrationPartition("eep_fix",  "eep_fix_0x86300000.bin",  0x60000, 0x86300000L, 0x20000, "工厂固定区 (eep_fix)"),
+    };
+
+    // Firmware Update RAM Unlock (MC801 FW 2.9 verified, from s5_update_bypass)
+    public static final long UPD_CODE_ADDR = 0x868C704EL;
+    public static final int UPD_CODE_STOCK = 0xD021;
+    public static final int UPD_CODE_ECDSA_ONLY = 0xE023;
+    public static final int UPD_CODE_ALL = 0xE021;
+    public static final long[][] UPD_CODE_ANCHORS = {
+            {0x868C704AL, 0x8B40L},
+            {0x868C704CL, 0x2801L},
+    };
+    public static final long UPD_SWITCH_ADDR = 0x8631801AL;
+    public static final int UPD_SWITCH_OFF = 0x0000;
+    public static final int UPD_SWITCH_ON = 0x0001;
+    public static final long UPD_MENU_CODE_ADDR = 0x866924F4L;
+    public static final int UPD_MENU_CODE_STOCK = 0x2102;
+    public static final int UPD_MENU_CODE_UNLOCKED = 0x2104;
+    public static final long[][] UPD_MENU_ANCHORS = {
+            {0x866924F2L, 0x4A4DL},
+            {0x866924F6L, 0x2000L},
+            {0x866924F8L, 0xB510L},
+    };
+    public static final long UPD_MENU_ITEM_ADDR = 0x88A749BCL;
+    public static final long UPD_MENU_STATE_ADDR = 0x88A749BEL;
+    public static final int UPD_MENU_GRAY = 2;
+    public static final int UPD_MENU_ENABLED = 4;
+    public static final long UPD_GATE1_BLOCK_ADDR = 0x88AA0DE4L;
+    public static final long UPD_GATE2_USB_2C_ADDR = 0x88CC0DCCL;
+    public static final long UPD_GATE3_USB_2B_ADDR = 0x88CC0DCBL;
+    public static final long UPD_GATE4_NET_EE0_ADDR = 0x88CC1C80L;
+    public static final long UPD_GATE5_NET_EDC_ADDR = 0x88CC1C7CL;
+    public static final long UPD_GATE7_LOCK_ADDR = 0x88CC1DA0L;
+
     public interface Transport {
         int readHalf(long addr) throws Exception;
         void writeHalf(long addr, int value) throws Exception;
         byte[] readBlock(long alignedAddr) throws Exception;
+        default Integer readIdentifyWord(int index) throws Exception { return null; }
     }
 
     public interface ProgressListener {
@@ -381,6 +454,28 @@ public final class LumixProtocol {
                 || (op != 0x00 && op != 0x01)) {
             throw new Exception("0x9C 写入被拒绝或校验和错误");
         }
+    }
+
+    public static byte[] buildReadIdentifyFrame(int index, int area) {
+        byte[] tx = new byte[16];
+        tx[0] = REQUEST_KIND;
+        tx[1] = 0x00;
+        tx[2] = (byte) 0xFF;
+        tx[3] = 0x38;
+        tx[4] = (byte) (index & 0xFF);
+        tx[5] = (byte) ((index >>> 8) & 0xFF);
+        tx[6] = (byte) (area & 0xFF);
+        tx[14] = (byte) frameSum(tx, 16);
+        tx[15] = 0x00;
+        return tx;
+    }
+
+    public static int parseReadIdentifyReply(byte[] rx, int len) throws Exception {
+        if (len != 16 || (rx[0] & 0xFF) != REQUEST_KIND || rx[1] != 0 || (rx[2] & 0xFF) != 0xFF
+                || (rx[3] & 0xFF) != 0x36 || (rx[14] & 0xFF) != frameSum(rx, 16) || rx[15] != 0) {
+            throw new Exception("0x38 识别区读取校验失败");
+        }
+        return (rx[4] & 0xFF) | ((rx[5] & 0xFF) << 8);
     }
 
     public static byte[] buildReadBlockFrame(long alignedAddr) {
@@ -604,6 +699,7 @@ public final class LumixProtocol {
         out.put("entries", entries);
         out.put("unlock", inspectUnlock(t));
         out.put("lut", inspectLut(t, null, null));
+        out.put("updateBypass", inspectUpdateBypass(t, ver));
         return out;
     }
 
@@ -1576,5 +1672,426 @@ public final class LumixProtocol {
         out.put("cancelled", true);
         out.put("logs", logs);
         return out;
+    }
+
+    // -------------------------------------------------------------------------
+    // Firmware Update RAM Unlock (MC801 FW 2.9, pure data-only when unlocking)
+    // -------------------------------------------------------------------------
+
+    private static byte[] readCached(Transport t, Map<Long, byte[]> cache, long addr, int length) throws Exception {
+        long aligned = addr & ~0x3FFL;
+        int skip = (int) (addr - aligned);
+        int totalNeeded = skip + length;
+        int blocks = (totalNeeded + BLOCK_DATA_LEN - 1) / BLOCK_DATA_LEN;
+        byte[] all = new byte[blocks * BLOCK_DATA_LEN];
+        for (int b = 0; b < blocks; b++) {
+            long base = aligned + (long) b * BLOCK_DATA_LEN;
+            byte[] page = cache.get(base);
+            if (page == null) {
+                page = t.readBlock(base);
+                if (page == null || page.length != BLOCK_DATA_LEN) {
+                    throw new Exception("读取内存块失败: " + hexAddr(base));
+                }
+                cache.put(base, page);
+            }
+            System.arraycopy(page, 0, all, b * BLOCK_DATA_LEN, BLOCK_DATA_LEN);
+        }
+        return Arrays.copyOfRange(all, skip, skip + length);
+    }
+
+    private static int readU8Cached(Transport t, Map<Long, byte[]> cache, long addr) throws Exception {
+        return readCached(t, cache, addr, 1)[0] & 0xFF;
+    }
+
+    private static int readU16Cached(Transport t, Map<Long, byte[]> cache, long addr) throws Exception {
+        byte[] b = readCached(t, cache, addr, 2);
+        return (b[0] & 0xFF) | ((b[1] & 0xFF) << 8);
+    }
+
+    private static long readU32Cached(Transport t, Map<Long, byte[]> cache, long addr) throws Exception {
+        return u32LE(readCached(t, cache, addr, 4), 0);
+    }
+
+    public static void writeByte(Transport t, long addr, int value) throws Exception {
+        long aligned = addr & ~1L;
+        byte[] curBytes = readBytes(t, aligned, 2);
+        int cur = (curBytes[0] & 0xFF) | ((curBytes[1] & 0xFF) << 8);
+        int newVal = ((addr & 1L) != 0)
+                ? ((cur & 0x00FF) | ((value & 0xFF) << 8))
+                : ((cur & 0xFF00) | (value & 0xFF));
+        if (newVal == cur) return;
+        t.writeHalf(aligned, newVal);
+        byte[] rb = readBytes(t, aligned, 2);
+        int got = (rb[0] & 0xFF) | ((rb[1] & 0xFF) << 8);
+        if (got != newVal) {
+            throw new Exception(String.format(Locale.US,
+                    "回读校验不一致 %s：实际 0x%04X，期望 0x%04X", hexAddr(aligned), got, newVal));
+        }
+    }
+
+    public static JSONObject inspectUpdateBypass(Transport t) throws Exception {
+        return inspectUpdateBypass(t, null);
+    }
+
+    public static JSONObject inspectUpdateBypass(Transport t, Integer bodyVersion) throws Exception {
+        JSONObject info = new JSONObject();
+        info.put("supported", false);
+        info.put("readyToFlash", false);
+        info.put("verifyBypassed", false);
+        info.put("menuUnlocked", false);
+        info.put("canRestore", false);
+        info.put("blockingGates", new JSONArray());
+        info.put("safetyBlockingGates", new JSONArray());
+        info.put("blockingGateDetails", new JSONArray());
+        try {
+            Map<Long, byte[]> cache = new HashMap<>();
+            int ver = bodyVersion != null ? (bodyVersion & 0xFFFF) : readU16Cached(t, cache, VERSION_ADDR);
+            if (ver != VERIFIED_BODY_VERSION) {
+                throw new UnsupportedFirmwareException("仅支持初代 DC-S5 (MC801) 固件 2.9");
+            }
+            for (long[] anchor : UPD_CODE_ANCHORS) {
+                int got = readU16Cached(t, cache, anchor[0]);
+                if (got != (int) anchor[1]) {
+                    throw new UnsupportedFirmwareException(String.format(Locale.US,
+                            "固件指令锚点不匹配 (%s = 0x%04X，期望 0x%04X)，仅支持初代 DC-S5 (MC801) 固件 2.9",
+                            hexAddr(anchor[0]), got, (int) anchor[1]));
+                }
+            }
+            for (long[] anchor : UPD_MENU_ANCHORS) {
+                int got = readU16Cached(t, cache, anchor[0]);
+                if (got != (int) anchor[1]) {
+                    throw new UnsupportedFirmwareException(String.format(Locale.US,
+                            "固件指令锚点不匹配 (%s = 0x%04X，期望 0x%04X)，仅支持初代 DC-S5 (MC801) 固件 2.9",
+                            hexAddr(anchor[0]), got, (int) anchor[1]));
+                }
+            }
+
+            int codeRaw = readU16Cached(t, cache, UPD_CODE_ADDR);
+            int switchRaw = readU16Cached(t, cache, UPD_SWITCH_ADDR);
+            int menuCodeRaw = readU16Cached(t, cache, UPD_MENU_CODE_ADDR);
+            int btnItemId = readU16Cached(t, cache, UPD_MENU_ITEM_ADDR);
+
+            if (codeRaw != UPD_CODE_STOCK && codeRaw != UPD_CODE_ECDSA_ONLY && codeRaw != UPD_CODE_ALL) {
+                throw new UnsupportedFirmwareException(String.format(Locale.US,
+                        "验签地址 %s 当前为 0x%04X，不符合 MC801 固件 2.9 特征", hexAddr(UPD_CODE_ADDR), codeRaw));
+            }
+            if (switchRaw != UPD_SWITCH_OFF && switchRaw != UPD_SWITCH_ON) {
+                throw new UnsupportedFirmwareException(String.format(Locale.US,
+                        "跳签开关 %s 当前为 0x%04X，不是预期的 0x0000/0x0001", hexAddr(UPD_SWITCH_ADDR), switchRaw));
+            }
+            if (menuCodeRaw != UPD_MENU_CODE_STOCK && menuCodeRaw != UPD_MENU_CODE_UNLOCKED) {
+                throw new UnsupportedFirmwareException(String.format(Locale.US,
+                        "菜单按钮指令 %s 当前为 0x%04X，不符合 MC801 固件 2.9 特征", hexAddr(UPD_MENU_CODE_ADDR), menuCodeRaw));
+            }
+            if (btnItemId != 0) {
+                throw new UnsupportedFirmwareException(String.format(Locale.US,
+                        "菜单项表 %s 当前为 0x%04X，不是预期的 item 0", hexAddr(UPD_MENU_ITEM_ADDR), btnItemId));
+            }
+
+            int btnState = readU8Cached(t, cache, UPD_MENU_STATE_ADDR);
+            int g1 = readU8Cached(t, cache, UPD_GATE1_BLOCK_ADDR);
+            int g2 = readU8Cached(t, cache, UPD_GATE2_USB_2C_ADDR);
+            int g3 = readU8Cached(t, cache, UPD_GATE3_USB_2B_ADDR);
+            long g4 = readU32Cached(t, cache, UPD_GATE4_NET_EE0_ADDR);
+            long g5 = readU32Cached(t, cache, UPD_GATE5_NET_EDC_ADDR);
+            int g7 = readU8Cached(t, cache, UPD_GATE7_LOCK_ADDR);
+
+            JSONArray blocking = new JSONArray();
+            JSONArray safetyBlocking = new JSONArray();
+            JSONArray details = new JSONArray();
+
+            if (g1 != 0) addGate(blocking, safetyBlocking, details, "gate1", "usb", UPD_GATE1_BLOCK_ADDR, String.valueOf(g1), "USB/服务模式禁止更新标志 (0x88AA0DE4=" + g1 + ")");
+            if (g2 != 0) addGate(blocking, safetyBlocking, details, "gate2", "usb", UPD_GATE2_USB_2C_ADDR, String.valueOf(g2), "USB/外设模式 4 (0x88CC0DCC=" + g2 + ")");
+            if (g3 != 0) addGate(blocking, safetyBlocking, details, "gate3", "usb", UPD_GATE3_USB_2B_ADDR, String.valueOf(g3), "USB/外设模式 3 (0x88CC0DCB=" + g3 + ")");
+            if (g4 != 0) addGate(blocking, safetyBlocking, details, "gate4", "safety", UPD_GATE4_NET_EE0_ADDR, String.format(Locale.US, "0x%X", g4), String.format(Locale.US, "无线/网络标志 (0x88CC1C80=0x%X)", g4));
+            if (g5 != 0) addGate(blocking, safetyBlocking, details, "gate5", "safety", UPD_GATE5_NET_EDC_ADDR, String.format(Locale.US, "0x%X", g5), String.format(Locale.US, "无线/通信标志 (0x88CC1C7C=0x%X)", g5));
+            if (g7 != 0) addGate(blocking, safetyBlocking, details, "gate7", "usb", UPD_GATE7_LOCK_ADDR, String.valueOf(g7), "全局锁定标志 (0x88CC1DA0=" + g7 + ")");
+
+            String codeState = codeRaw == UPD_CODE_STOCK ? "stock"
+                    : (codeRaw == UPD_CODE_ECDSA_ONLY ? "ecdsa-skip" : "all-skip");
+            boolean switchOn = switchRaw == UPD_SWITCH_ON;
+            boolean verifyBypassed = switchOn || "ecdsa-skip".equals(codeState) || "all-skip".equals(codeState);
+            boolean menuCodeUnlocked = menuCodeRaw == UPD_MENU_CODE_UNLOCKED;
+            boolean menuUnlocked = safetyBlocking.length() == 0
+                    && (menuCodeUnlocked || (btnState == UPD_MENU_ENABLED && blocking.length() == 0));
+
+            info.put("supported", true);
+            info.put("firmware", "MC801 2.9");
+            info.put("switchOn", switchOn);
+            info.put("codeState", codeState);
+            info.put("verifyBypassed", verifyBypassed);
+            info.put("menuCodeUnlocked", menuCodeUnlocked);
+            info.put("btnState", btnState);
+            info.put("menuUnlocked", menuUnlocked);
+            info.put("blockingGates", blocking);
+            info.put("safetyBlockingGates", safetyBlocking);
+            info.put("blockingGateDetails", details);
+            info.put("readyToFlash", verifyBypassed && menuUnlocked && safetyBlocking.length() == 0);
+            info.put("canRestore", switchOn || menuCodeUnlocked || btnState == UPD_MENU_ENABLED);
+            info.put("codeRaw", hexWord(codeRaw));
+            info.put("switchRaw", hexWord(switchRaw));
+            info.put("menuCodeRaw", hexWord(menuCodeRaw));
+        } catch (Exception err) {
+            info.put("error", err.getMessage());
+        }
+        return info;
+    }
+
+    private static void addGate(JSONArray blocking, JSONArray safetyBlocking, JSONArray details,
+                                String id, String kind, long addr, String valStr, String text) throws Exception {
+        blocking.put(text);
+        if ("safety".equals(kind)) {
+            safetyBlocking.put(text);
+        }
+        JSONObject item = new JSONObject();
+        item.put("id", id);
+        item.put("kind", kind);
+        item.put("addr", hexAddr(addr));
+        item.put("value", valStr);
+        details.put(item);
+    }
+
+    public static JSONObject applyUpdateBypass(Transport t, boolean enable, ProgressListener listener) throws Exception {
+        JSONObject status = inspectUpdateBypass(t);
+        if (!status.optBoolean("supported", false)) {
+            throw new UnsupportedFirmwareException(status.optString("error", "当前固件不支持固件更新解锁"));
+        }
+
+        if (enable) {
+            JSONArray safetyGates = status.optJSONArray("safetyBlockingGates");
+            if (safetyGates != null && safetyGates.length() > 0) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < safetyGates.length(); i++) {
+                    if (i > 0) sb.append("；");
+                    sb.append(safetyGates.getString(i));
+                }
+                throw new Exception("检测到无线/网络限制未解除，已拒绝解锁（请先关闭相机 Wi-Fi/蓝牙后重试）：" + sb);
+            }
+            int total = 6;
+            if (!status.optBoolean("switchOn", false)) {
+                t.writeHalf(UPD_SWITCH_ADDR, UPD_SWITCH_ON);
+                byte[] rb = readBytes(t, UPD_SWITCH_ADDR, 2);
+                int got = (rb[0] & 0xFF) | ((rb[1] & 0xFF) << 8);
+                if (got != UPD_SWITCH_ON) {
+                    throw new Exception("回读校验不一致 " + hexAddr(UPD_SWITCH_ADDR) + "：期望 0x0001");
+                }
+            }
+            if (listener != null) listener.onProgress(1, total);
+
+            long[] usbGates = {UPD_GATE1_BLOCK_ADDR, UPD_GATE2_USB_2C_ADDR, UPD_GATE3_USB_2B_ADDR, UPD_GATE7_LOCK_ADDR};
+            for (int i = 0; i < usbGates.length; i++) {
+                writeByte(t, usbGates[i], 0);
+                if (listener != null) listener.onProgress(i + 2, total);
+            }
+
+            writeByte(t, UPD_MENU_STATE_ADDR, UPD_MENU_ENABLED);
+            if (listener != null) listener.onProgress(6, total);
+        } else {
+            int total = 3;
+            if (status.optBoolean("switchOn", false)) {
+                t.writeHalf(UPD_SWITCH_ADDR, UPD_SWITCH_OFF);
+                byte[] rb = readBytes(t, UPD_SWITCH_ADDR, 2);
+                int got = (rb[0] & 0xFF) | ((rb[1] & 0xFF) << 8);
+                if (got != UPD_SWITCH_OFF) {
+                    throw new Exception("回读校验不一致 " + hexAddr(UPD_SWITCH_ADDR) + "：期望 0x0000");
+                }
+            }
+            if (listener != null) listener.onProgress(1, total);
+
+            if (status.optBoolean("menuCodeUnlocked", false)) {
+                t.writeHalf(UPD_MENU_CODE_ADDR, UPD_MENU_CODE_STOCK);
+                byte[] rb = readBytes(t, UPD_MENU_CODE_ADDR, 2);
+                int got = (rb[0] & 0xFF) | ((rb[1] & 0xFF) << 8);
+                if (got != UPD_MENU_CODE_STOCK) {
+                    throw new Exception(String.format(Locale.US,
+                            "回读校验不一致 %s：期望 0x%04X", hexAddr(UPD_MENU_CODE_ADDR), UPD_MENU_CODE_STOCK));
+                }
+            }
+            if (listener != null) listener.onProgress(2, total);
+
+            writeByte(t, UPD_MENU_STATE_ADDR, UPD_MENU_GRAY);
+            if (listener != null) listener.onProgress(3, total);
+        }
+
+        JSONObject after = inspectUpdateBypass(t);
+        JSONObject out = new JSONObject();
+        out.put("ok", true);
+        out.put("updateBypass", after);
+        return out;
+    }
+
+    // -------------------------------------------------------------------------
+    // Read-Only Calibration / EEPROM Backup & General Physical RAM Dump
+    // -------------------------------------------------------------------------
+
+    public static void validateDumpRange(long start, long length) {
+        if ((start % BLOCK_DATA_LEN) != 0 || length <= 0 || (length % BLOCK_DATA_LEN) != 0
+                || start < DRAM_START || start + length > DRAM_END || length > MAX_DUMP_BYTES) {
+            throw new IllegalArgumentException(String.format(Locale.US,
+                    "地址范围无效：必须按 1 KiB 对齐，位于 %s–%s 内且单次不超过 %d MiB。",
+                    hexAddr(DRAM_START), hexAddr(DRAM_END), MAX_DUMP_BYTES / (1024L * 1024L)));
+        }
+    }
+
+    public static JSONObject readIdentifyOptional(Transport t) {
+        try {
+            byte[] raw = new byte[(IDENTIFY_LAST - IDENTIFY_FIRST + 1) * 2];
+            int pos = 0;
+            for (int idx = IDENTIFY_FIRST; idx <= IDENTIFY_LAST; idx++) {
+                Integer word = t.readIdentifyWord(idx);
+                if (word == null) return null;
+                raw[pos++] = (byte) (word & 0xFF);
+                raw[pos++] = (byte) ((word >>> 8) & 0xFF);
+            }
+            StringBuilder ascii = new StringBuilder(raw.length);
+            for (byte b : raw) {
+                int v = b & 0xFF;
+                ascii.append((v >= 32 && v < 127) ? (char) v : '.');
+            }
+            JSONObject obj = new JSONObject();
+            obj.put("hex", toHex(raw));
+            obj.put("ascii", ascii.toString());
+            return obj;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    public static JSONObject dumpMemoryToStream(Transport t, long start, long length, OutputStream out,
+                                                boolean includeIdentify, boolean requireV29,
+                                                ProgressListener listener) throws Exception {
+        validateDumpRange(start, length);
+        if (out == null) throw new IllegalArgumentException("输出流无效");
+        long t0 = System.currentTimeMillis();
+        int ver = readBodyVersion(t);
+        if (requireV29) {
+            if (ver != VERIFIED_BODY_VERSION) {
+                throw new UnsupportedFirmwareException(String.format(Locale.US,
+                        "一键校准备份仅支持已验证的初代 DC-S5 (MC801) 固件 2.9 (0x0290)，当前为 0x%04X；请改用通用 RAM Dump", ver));
+            }
+            String problem = tableProblem(readBytes(t, SOUND_TABLE_ADDR, SLOT_COUNT * ENTRY_SIZE));
+            if (problem != null) {
+                throw new UnsupportedFirmwareException("一键校准备份机型校验未通过（" + problem + "）；请改用通用 RAM Dump");
+            }
+        }
+        JSONObject identify = includeIdentify ? readIdentifyOptional(t) : null;
+        int totalBlocks = (int) (length / BLOCK_DATA_LEN);
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        for (int i = 0; i < totalBlocks; i++) {
+            byte[] block = t.readBlock(start + (long) i * BLOCK_DATA_LEN);
+            if (block == null || block.length != BLOCK_DATA_LEN) {
+                throw new Exception("读取内存块失败: " + hexAddr(start + (long) i * BLOCK_DATA_LEN));
+            }
+            out.write(block);
+            sha.update(block);
+            if (listener != null && ((i + 1) % 16 == 0 || i + 1 == totalBlocks)) {
+                listener.onProgress(i + 1, totalBlocks);
+            }
+        }
+        out.flush();
+
+        JSONObject res = new JSONObject();
+        res.put("ok", true);
+        res.put("start", hexAddr(start));
+        res.put("end", hexAddr(start + length));
+        res.put("length", length);
+        res.put("sha256", toHex(sha.digest()));
+        res.put("body_version", hexWord(ver));
+        res.put("elapsedMs", System.currentTimeMillis() - t0);
+        if (identify != null) res.put("identify", identify);
+        return res;
+    }
+
+    public static JSONObject dumpCalibrationZip(Transport t, OutputStream zipOut,
+                                                ProgressListener listener) throws Exception {
+        if (zipOut == null) throw new IllegalArgumentException("输出流无效");
+        long t0 = System.currentTimeMillis();
+        int ver = readBodyVersion(t);
+        if (ver != VERIFIED_BODY_VERSION) {
+            throw new UnsupportedFirmwareException(String.format(Locale.US,
+                    "一键校准备份仅支持已验证的初代 DC-S5 (MC801) 固件 2.9 (0x0290)，当前为 0x%04X；请改用通用 RAM Dump", ver));
+        }
+        String problem = tableProblem(readBytes(t, SOUND_TABLE_ADDR, SLOT_COUNT * ENTRY_SIZE));
+        if (problem != null) {
+            throw new UnsupportedFirmwareException("一键校准备份机型校验未通过（" + problem + "）；请改用通用 RAM Dump");
+        }
+
+        JSONObject identify = readIdentifyOptional(t);
+        int totalBlocks = CALIBRATION_LENGTH / BLOCK_DATA_LEN;
+        byte[] raw = new byte[CALIBRATION_LENGTH];
+        MessageDigest combinedSha = MessageDigest.getInstance("SHA-256");
+        for (int i = 0; i < totalBlocks; i++) {
+            byte[] block = t.readBlock(CALIBRATION_START + (long) i * BLOCK_DATA_LEN);
+            if (block == null || block.length != BLOCK_DATA_LEN) {
+                throw new Exception("读取校准内存块失败: " + hexAddr(CALIBRATION_START + (long) i * BLOCK_DATA_LEN));
+            }
+            System.arraycopy(block, 0, raw, i * BLOCK_DATA_LEN, BLOCK_DATA_LEN);
+            combinedSha.update(block);
+            if (listener != null && ((i + 1) % 16 == 0 || i + 1 == totalBlocks)) {
+                listener.onProgress(i + 1, totalBlocks);
+            }
+        }
+
+        String combinedFile = "eeprom_all_0x862A0000_512KiB.bin";
+        String combinedHash = toHex(combinedSha.digest());
+
+        JSONObject combinedObj = new JSONObject();
+        combinedObj.put("file", combinedFile);
+        combinedObj.put("start", hexAddr(CALIBRATION_START));
+        combinedObj.put("end", hexAddr(CALIBRATION_START + CALIBRATION_LENGTH));
+        combinedObj.put("length", CALIBRATION_LENGTH);
+        combinedObj.put("sha256", combinedHash);
+
+        JSONArray partitionsJson = new JSONArray();
+        try (ZipOutputStream zos = new ZipOutputStream(zipOut)) {
+            zos.putNextEntry(new ZipEntry(combinedFile));
+            zos.write(raw);
+            zos.closeEntry();
+
+            for (CalibrationPartition part : CALIBRATION_PARTITIONS) {
+                byte[] slice = Arrays.copyOfRange(raw, part.offset, part.offset + part.length);
+                MessageDigest partSha = MessageDigest.getInstance("SHA-256");
+                String hash = toHex(partSha.digest(slice));
+
+                zos.putNextEntry(new ZipEntry(part.file));
+                zos.write(slice);
+                zos.closeEntry();
+
+                JSONObject pObj = new JSONObject();
+                pObj.put("id", part.id);
+                pObj.put("label", part.label);
+                pObj.put("file", part.file);
+                pObj.put("start", hexAddr(part.start));
+                pObj.put("end", hexAddr(part.start + part.length));
+                pObj.put("length", part.length);
+                pObj.put("sha256", hash);
+                partitionsJson.put(pObj);
+            }
+
+            JSONObject manifest = new JSONObject();
+            manifest.put("tool", "LumixTool");
+            manifest.put("model", "DC-S5 (MC801)");
+            manifest.put("bodyVersion", hexWord(ver));
+            manifest.put("createdAt", Instant.now().toString());
+            manifest.put("note", "Read-only RAM mirror backup of DC-S5 EEPROM/calibration regions (0x862A0000..0x86320000).");
+            manifest.put("identify", identify != null ? identify : JSONObject.NULL);
+            manifest.put("combined", combinedObj);
+            manifest.put("partitions", partitionsJson);
+
+            zos.putNextEntry(new ZipEntry("manifest.json"));
+            zos.write(manifest.toString(2).getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+            zos.finish();
+        }
+
+        JSONObject res = new JSONObject();
+        res.put("ok", true);
+        res.put("bodyVersion", hexWord(ver));
+        res.put("identify", identify != null ? identify : JSONObject.NULL);
+        res.put("totalBytes", CALIBRATION_LENGTH);
+        res.put("elapsedMs", System.currentTimeMillis() - t0);
+        res.put("combined", combinedObj);
+        res.put("partitions", partitionsJson);
+        return res;
     }
 }
