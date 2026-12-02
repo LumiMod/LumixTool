@@ -1,11 +1,21 @@
-import { BgColorsOutlined, DatabaseOutlined, SafetyCertificateOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons';
+import { AimOutlined, BgColorsOutlined, DatabaseOutlined, SafetyCertificateOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons';
 import OpenGate from './OpenGate';
 import LutDirect from './lut/LutDirect';
 import Sounds from './sounds/Sounds';
 import Memory from './memory/Memory';
 import FirmwareUpdate from './firmware/FirmwareUpdate';
+import AfBoost from './af-boost/AfBoost';
 
 export const tools = [
+  {
+    id: 'af-boost',
+    title: '对焦识别增强',
+    icon: <AimOutlined />,
+    description: '通过 Luminol 流式读取接口从 SD 卡免刷机加载增强对焦模型，并叠加 DFD 稳框防拉风箱。',
+    scope: 'SD 流式插件 · DC-S5 2.9',
+    offline: true,
+    component: AfBoost,
+  },
   {
     id: 'lut-direct',
     title: '实时 LUT 直出',

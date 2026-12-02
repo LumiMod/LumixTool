@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { app, BrowserWindow, ipcMain, dialog, nativeTheme, shell } = require('electron');
 const { Runtime } = require('./runtime');
+const afBoost = require('./af-boost');
 
 const LOG = path.join(os.tmpdir(), 'lumixtool_startup.log');
 function logLine(message) {
@@ -306,6 +307,70 @@ ipcMain.handle('restore', () => deviceOperation('restore', () => runtime.restore
 ipcMain.handle('mock-configure', (_event, options) => {
   if (operation) return { ok: false, error: '请等待当前操作完成。' };
   return runtime.configureMock(options);
+});
+
+const AF_ASSETS_DIR = path.join(__dirname.replace(/app\.asar$/, 'app.asar.unpacked'), 'assets', 'af-boost');
+ipcMain.handle('af-boost-assets', () => {
+  const pluginPath = path.join(AF_ASSETS_DIR, 'AF_BOOST.S5P');
+  const multiPath = path.join(AF_ASSETS_DIR, 'HM_D_NW.BIN');
+  const sngPath = path.join(AF_ASSETS_DIR, 'HM_SNG.BIN');
+  return {
+    ok: true,
+    plugin: fs.existsSync(pluginPath) ? afBoost.inspectS5pPlugin(pluginPath) : null,
+    multi: fs.existsSync(multiPath) ? afBoost.inspectCdnnModel(multiPath, 6) : null,
+    portrait: fs.existsSync(sngPath) ? afBoost.inspectCdnnModel(sngPath, 2) : null,
+  };
+});
+ipcMain.handle('af-boost-pick-sd', async () => {
+  const result = await dialog.showOpenDialog(win, {
+    title: '选择相机 SD 卡根目录（例如 G:\\）',
+    properties: ['openDirectory'],
+  });
+  if (result.canceled || !result.filePaths?.[0]) return { ok: true, canceled: true };
+  return { ok: true, dir: result.filePaths[0] };
+});
+ipcMain.handle('af-boost-pick-file', async (_event, kind) => {
+  const isPlugin = kind === 'plugin';
+  const result = await dialog.showOpenDialog(win, {
+    title: isPlugin ? '选择 Luminol 流式对焦插件 (.s5p)' : '选择 CDNN 对焦识别模型 (.bin)',
+    properties: ['openFile'],
+    filters: isPlugin
+      ? [{ name: 'Luminol Plugin', extensions: ['s5p', 'S5P'] }]
+      : [{ name: 'CDNN Model (4 MiB)', extensions: ['bin', 'BIN'] }],
+  });
+  if (result.canceled || !result.filePaths?.[0]) return { ok: true, canceled: true };
+  const filePath = result.filePaths[0];
+  if (isPlugin) return afBoost.inspectS5pPlugin(filePath);
+  const expected = kind === 'multi' ? 6 : (kind === 'portrait' ? 2 : null);
+  return afBoost.inspectCdnnModel(filePath, expected);
+});
+ipcMain.handle('af-boost-deploy-sd', (_event, options = {}) => {
+  try {
+    return afBoost.deployAfBoostToSd(options || {});
+  } catch (error) {
+    return { ok: false, error: error.message || String(error) };
+  }
+});
+ipcMain.handle('af-boost-remove-sd', (_event, sdRoot) => {
+  try {
+    return afBoost.removeAfBoostFromSd(sdRoot);
+  } catch (error) {
+    return { ok: false, error: error.message || String(error) };
+  }
+});
+ipcMain.handle('af-boost-read-bench', (_event, sdRoot) => {
+  try {
+    return afBoost.readSdBenchmarks(sdRoot);
+  } catch (error) {
+    return { ok: false, error: error.message || String(error) };
+  }
+});
+ipcMain.handle('af-boost-export-feedback', (_event, options = {}) => {
+  try {
+    return afBoost.buildAfFeedbackReport(options || {});
+  } catch (error) {
+    return { ok: false, error: error.message || String(error) };
+  }
 });
 
 app.whenReady().then(() => {

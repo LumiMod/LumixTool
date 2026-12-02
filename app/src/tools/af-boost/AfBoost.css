@@ -1,0 +1,194 @@
+.af-boost {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.af-boost__hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--card-bg, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+}
+
+.af-boost__title {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.af-boost__title .anticon {
+  font-size: 28px;
+  margin-top: 2px;
+  color: #1677ff;
+}
+
+.af-boost__title h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+
+.af-boost__title p {
+  margin: 0;
+  opacity: 0.78;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.af-boost__badges {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-end;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.af-boost__badges span {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(22, 119, 255, 0.12);
+  color: #1677ff;
+}
+
+.af-boost__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.af-boost__card {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--card-bg, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+}
+
+.af-boost__card h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.af-boost__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.af-boost__hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  opacity: 0.72;
+  line-height: 1.5;
+}
+
+.af-boost__path {
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  background: rgba(128, 128, 128, 0.1);
+  word-break: break-all;
+}
+
+.af-boost__meta {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.af-boost__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--card-bg, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+}
+
+.af-boost__check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.af-boost__btn-group {
+  display: flex;
+  gap: 10px;
+}
+
+.af-boost__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.af-boost__btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.af-boost__btn--primary {
+  background: #1677ff;
+  border-color: #1677ff;
+  color: #fff;
+}
+
+.af-boost__btn--danger {
+  border-color: rgba(255, 77, 79, 0.5);
+  color: #ff4d4f;
+}
+
+.af-boost__banner {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+.af-boost__banner .anticon {
+  font-size: 18px;
+  margin-top: 2px;
+}
+
+.af-boost__banner p {
+  margin: 4px 0 0;
+  opacity: 0.85;
+}
+
+.af-boost__banner--ok {
+  background: rgba(82, 196, 26, 0.12);
+  border: 1px solid rgba(82, 196, 26, 0.4);
+  color: #52c41a;
+}
+
+.af-boost__banner--err {
+  background: rgba(255, 77, 79, 0.12);
+  border: 1px solid rgba(255, 77, 79, 0.4);
+  color: #ff4d4f;
+}

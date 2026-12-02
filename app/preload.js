@@ -43,6 +43,13 @@ contextBridge.exposeInMainWorld('api', {
   restoreAll: version => ipcRenderer.invoke('restore-all', { version }),
   renameSound: (version, index, label) => ipcRenderer.invoke('rename-sound', { version, index, label }),
   configureMock: options => ipcRenderer.invoke('mock-configure', options),
+  afBoostAssets: () => ipcRenderer.invoke('af-boost-assets'),
+  afBoostPickSd: () => ipcRenderer.invoke('af-boost-pick-sd'),
+  afBoostPickFile: kind => ipcRenderer.invoke('af-boost-pick-file', kind),
+  afBoostDeploySd: options => ipcRenderer.invoke('af-boost-deploy-sd', options),
+  afBoostRemoveSd: sdRoot => ipcRenderer.invoke('af-boost-remove-sd', sdRoot),
+  afBoostReadBench: sdRoot => ipcRenderer.invoke('af-boost-read-bench', sdRoot),
+  afBoostExportFeedback: options => ipcRenderer.invoke('af-boost-export-feedback', options),
   onProgress: callback => {
     const listener = (_event, progress) => callback(progress);
     ipcRenderer.on('progress', listener);
