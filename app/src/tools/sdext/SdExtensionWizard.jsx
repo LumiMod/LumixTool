@@ -5,7 +5,7 @@ import {
 } from '@ant-design/icons';
 import Wizard, { Modal, ResultBar } from '../../components/wizard/Wizard';
 import MenuGuideArt from '../../components/wizard/MenuGuideArt';
-import { ArtConnect, ArtFlash, ArtSdCard, ArtUninstall } from '../../components/wizard/Illustrations';
+import { ArtConnect } from '../../components/wizard/Illustrations';
 import { useI18n } from '../../i18n';
 
 export default function SdExtensionWizard({
@@ -187,7 +187,6 @@ export default function SdExtensionWizard({
         return <StepFrame
           art={<ArtConnect />}
           title={t('wiz.s1.title')}
-          desc={t('wiz.s1.desc')}
         >
           <div className="wiz-card">
             <ul className="wiz-list">
@@ -206,21 +205,14 @@ export default function SdExtensionWizard({
       }
       if (!supported) {
         return <StepFrame art={<ArtConnect />} title={t('wiz.s1.unsupportedTitle')} desc={t('wiz.s1.unsupportedDesc')}>
-          <ResultBar tone="error" title={t('wiz.s1.unsupportedShort')} icon={<WarningOutlined />}>{unlock.pb2Error || t('wiz.s1.unsupportedBody')}</ResultBar>
+          {unlock.pb2Error && <ResultBar tone="error" icon={<WarningOutlined />}>{unlock.pb2Error}</ResultBar>}
           <div className="wiz-foot">
             <button type="button" className="wiz-secondary" onClick={onClose}>{t('wiz.close')}</button>
           </div>
         </StepFrame>;
       }
       if (flashInstalled) {
-        return <StepFrame art={<ArtUninstall />} title={t('wiz.s1.flashTitle')} desc={t('wiz.s1.flashDesc')}>
-          <div className="wiz-card">
-            <div className="wiz-card__head"><strong>{t('wiz.s1.stateTitle')}</strong><span className="wiz-chip is-ok">{t('wiz.s1.stateFlash')}</span></div>
-            <div className="wiz-kv">
-              <div><span>{t('wiz.s1.entryLabel')}</span><strong>{t('wiz.s1.entryValue')}</strong></div>
-              <div><span>{t('wiz.s1.footprintLabel')}</span><strong>2 KiB</strong></div>
-            </div>
-          </div>
+        return <StepFrame title={t('wiz.s1.flashTitle')} desc={t('wiz.s1.flashDesc')}>
           <div className="wiz-foot">
             <button type="button" className="wiz-primary" onClick={() => { setCardOnly(true); setStep(4); }}>
               <FolderOpenOutlined />{t('wiz.card.title')}
@@ -235,20 +227,15 @@ export default function SdExtensionWizard({
         </StepFrame>;
       }
       if (ramLoaded || ramStaged) {
-        return <StepFrame art={<ArtFlash />} title={t('wiz.s1.ramTitle')} desc={t('wiz.s1.ramDesc')}>
-          <div className="wiz-card">
-            <div className="wiz-card__head"><strong>{t('wiz.s1.stateTitle')}</strong><span className="wiz-chip is-warn">{ramLoaded ? t('wiz.s1.stateRamActive') : t('wiz.s1.stateRamStaged')}</span></div>
-            <p className="wiz-step-desc" style={{ marginTop: 8 }}>{t('wiz.s1.ramHint')}</p>
-          </div>
+        return <StepFrame title={t(ramLoaded ? 'wiz.s1.stateRamActive' : 'wiz.s1.stateRamStaged')} desc={t('wiz.s1.ramDesc')}>
           <div className="wiz-foot">
             <button type="button" className="wiz-primary" onClick={() => startMode('install')}>{t('wiz.s1.upgradeToFlash')}</button>
             <button type="button" className="wiz-secondary" onClick={() => onSetRam?.(false)}>{t('wiz.s1.restoreRam')}</button>
           </div>
         </StepFrame>;
       }
-      return <StepFrame art={<ArtConnect />} title={t('wiz.s1.readyTitle')} desc={t('wiz.s1.readyDesc')}>
+      return <StepFrame art={<ArtConnect />} title={t('wiz.s1.readyTitle')}>
         <div className="wiz-card">
-          <div className="wiz-card__head"><strong>{t('wiz.s1.stateTitle')}</strong><span className="wiz-chip">{t('wiz.s1.stateStock')}</span></div>
           <div className="wiz-chip-row">
             <span className="wiz-chip is-ok"><CheckCircleFilled /> {device?.model || 'DC-S5'}</span>
             <span className="wiz-chip is-ok">{t('wiz.s1.fwOk', { v: device?.body_version || '2.9' })}</span>
@@ -263,18 +250,9 @@ export default function SdExtensionWizard({
     if (step === 2) {
       const uninstall = mode === 'uninstall';
       return <StepFrame
-        art={uninstall ? <ArtUninstall /> : <ArtFlash />}
         title={uninstall ? t('wiz.s2.uninstallTitle') : t('wiz.s2.title')}
-        desc={uninstall ? t('wiz.s2.uninstallDesc') : t('wiz.s2.desc')}
+        desc={!staged && t(uninstall ? 'wiz.s2.uninstallDesc' : 'wiz.s2.desc')}
       >
-        <div className="wiz-card">
-          <div className="wiz-card__head"><strong>{t('wiz.s2.summary')}</strong><span className={'wiz-chip ' + (uninstall ? 'is-warn' : 'is-ok')}>{uninstall ? t('wiz.s2.chipUninstall') : t('wiz.s2.chipInstall')}</span></div>
-          <ul className="wiz-list">
-            <li><i>{uninstall ? 'A' : '1'}</i>{uninstall ? t('wiz.s2.uninstallPoint1') : t('wiz.s2.point1')}</li>
-            <li><i>{uninstall ? 'B' : '2'}</i>{uninstall ? t('wiz.s2.uninstallPoint2') : t('wiz.s2.point2')}</li>
-            <li><i>{uninstall ? 'C' : '3'}</i>{uninstall ? t('wiz.s2.uninstallPoint3') : t('wiz.s2.point3')}</li>
-          </ul>
-        </div>
         {!staged && <label className="wiz-ack">
           <input type="checkbox" checked={ack} onChange={event => setAck(event.target.checked)} />
           <span>{uninstall ? t('wiz.s2.ackUninstall') : t('wiz.s2.ackInstall')}</span>
@@ -296,7 +274,7 @@ export default function SdExtensionWizard({
     if (step === 3) {
       return <StepFrame
         title={t('wiz.guide.title')}
-        desc={t('wiz.guide.intro')}
+        desc={!verified && t('wiz.guide.intro')}
       >
         <MenuGuideArt enlarged={enlarged} setEnlarged={setEnlarged} />
         {!verified && <p className="wiz-tip">{t('wiz.guide.phone')}</p>}
@@ -318,7 +296,7 @@ export default function SdExtensionWizard({
     }
 
     if (step === 4 && mode === 'uninstall') {
-      return <StepFrame title={t('wiz.s4.title')} desc={t('wiz.s4.uninstallDesc')}>
+      return <StepFrame title={t('wiz.s4.title')}>
         <ol className="wiz-card sd-instructions">
           <li>{t('wiz.s4.step1')}</li><li>{t('wiz.s4.step2')}</li><li>{t('wiz.s4.uninstallStep3')}</li>
         </ol>
@@ -327,8 +305,8 @@ export default function SdExtensionWizard({
     }
 
     if (step === 4) {
-      return <StepFrame art={<ArtSdCard />} title={t('wiz.card.title')}
-        desc={t(cardOnly ? 'wiz.card.installed' : 'wiz.card.verified')}>
+      return <StepFrame title={t('wiz.card.title')}
+        desc={!cardOnly && t('wiz.card.verified')}>
         <div className="wiz-card">
           <ol className="sd-instructions">
             <li>{t(cardOnly ? 'wiz.card.disconnect' : 'wiz.card.restart')}</li>
@@ -348,7 +326,7 @@ export default function SdExtensionWizard({
       </StepFrame>;
     }
 
-    return <StepFrame art={deferred && <ArtSdCard />}
+    return <StepFrame
       title={t(deferred ? 'wiz.card.pending' : 'wiz.card.firstUse')}
       desc={t(deferred ? 'wiz.card.resume' : 'wiz.card.insert')}>
       {!deferred && <div className="wiz-card">
@@ -365,7 +343,6 @@ export default function SdExtensionWizard({
   return <>
     <Wizard
       title={t('wiz.sdext.title')}
-      subtitle={t('wiz.sdext.subtitle')}
       step={Math.min(progress, total)}
       total={total}
       onClose={back}
@@ -403,7 +380,7 @@ function StepFrame({ art, title, desc, children }) {
   return <>
     {art && <div className="wiz-hero">{art}</div>}
     <h2 className="wiz-step-title">{title}</h2>
-    <p className="wiz-step-desc">{desc}</p>
+    {desc && <p className="wiz-step-desc">{desc}</p>}
     {children}
   </>;
 }
