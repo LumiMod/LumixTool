@@ -103,3 +103,7 @@ Special thanks to the open-source projects that contributed key research and ref
 ## Disclaimer
 
 This project is not affiliated with Panasonic. Service Mode and direct RAM modification are unsupported by the manufacturer; use at your own risk.
+
+## License
+
+The project's original code is available under the [MIT License](LICENSE). Third-party components and assets are subject to their respective license terms.
