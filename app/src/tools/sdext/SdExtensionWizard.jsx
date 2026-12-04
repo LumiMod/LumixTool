@@ -52,6 +52,7 @@ export default function SdExtensionWizard({
   const progress = cardOnly && step >= 4 ? step - 2 : step;
   const staged = !!stageResult?.staged;
   const verified = verifyResult?.ok === true && verifyResult?.verified === true;
+  const confirmCancelOnBack = (step === 2 || step === 3) && staged && !verified;
 
   function startMode(nextMode) {
     setMode(nextMode);
@@ -126,13 +127,19 @@ export default function SdExtensionWizard({
     }
   }
 
+  function getBackLabel() {
+    if (confirmCancelOnBack) return t('wiz.s3.cancel');
+    if (step === 3 && verified) return t('wiz.next');
+    return t(step === 1 || step === 4 ? 'wiz.close' : 'wiz.prev');
+  }
+
   function back() {
     if (enlarged) { setEnlarged(false); return; }
     if (helpOpen) { setHelpOpen(false); return; }
     if (confirmCancel) { setConfirmCancel(false); return; }
     if (busy || copying) return;
     if (step === 1 || step === 4) { onClose?.(); return; }
-    if ((step === 2 || step === 3) && staged && !verified) {
+    if (confirmCancelOnBack) {
       setStep(3);
       setConfirmCancel(true);
       return;
@@ -363,7 +370,7 @@ export default function SdExtensionWizard({
       total={total}
       onClose={back}
       backDisabled={busy || copying}
-      backLabel={t(step === 3 && verified ? 'wiz.next' : step === 1 || step === 4 ? 'wiz.close' : 'wiz.prev')}
+      backLabel={getBackLabel()}
       onHelp={() => setHelpOpen(true)}
       helpLabel={t('wiz.sdext.helpTitle')}
       footer={<>
