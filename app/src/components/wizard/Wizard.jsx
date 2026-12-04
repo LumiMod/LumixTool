@@ -1,4 +1,5 @@
 import { ArrowLeftOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import './wizard.css';
 
@@ -13,16 +14,21 @@ export default function Wizard({
   step,
   total,
   onClose,
+  backDisabled = false,
+  backLabel,
   onHelp,
   helpLabel,
   badge,
   children,
   footer,
 }) {
+  const body = useRef(null);
+  useLayoutEffect(() => { body.current.scrollTop = 0; }, [step]);
+
   return createPortal(<div className="wiz-screen" role="dialog" aria-modal="true" aria-label={title}>
     <div className="wiz-sheet">
       <header className="wiz-top">
-        <button type="button" className="wiz-icon-btn" onClick={onClose} aria-label={title}>
+        <button type="button" className="wiz-icon-btn" onClick={onClose} disabled={backDisabled} aria-label={backLabel || title}>
           <ArrowLeftOutlined />
         </button>
         <div className="wiz-top__title">
@@ -39,7 +45,7 @@ export default function Wizard({
         <div className="wiz-progress__track"><span style={{ width: Math.round((step / total) * 100) + '%' }} /></div>
         <span className="wiz-progress__label">{step}/{total}</span>
       </div>}
-      <div className="wiz-body">
+      <div className="wiz-body" ref={body}>
         {badge}
         {children}
       </div>

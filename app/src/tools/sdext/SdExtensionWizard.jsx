@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  CheckCircleFilled, CloudDownloadOutlined, FolderOpenOutlined, LoadingOutlined,
+  CheckCircleFilled, FolderOpenOutlined, LoadingOutlined,
   SafetyCertificateOutlined, UndoOutlined, UsbOutlined, WarningOutlined,
 } from '@ant-design/icons';
 import Wizard, { Modal, ResultBar } from '../../components/wizard/Wizard';
@@ -22,7 +22,7 @@ export default function SdExtensionWizard({
   onCopySd,
   initialStep = 1,
   initialMode = 'install',
-  preview = false,
+  backHandlerRef,
 }) {
   const { t } = useI18n();
   const [step, setStep] = useState(initialStep);
@@ -33,11 +33,13 @@ export default function SdExtensionWizard({
   const [stageError, setStageError] = useState('');
   const [verifyResult, setVerifyResult] = useState(null);
   const [verifyError, setVerifyError] = useState('');
-  const [sdFiles, setSdFiles] = useState(null);
   const [sdState, setSdState] = useState('idle'); // idle | loading | copying | copied | error
   const [sdError, setSdError] = useState('');
-  const [reinsertOpen, setReinsertOpen] = useState(false);
-  const autoJumped = useRef(false);
+  const [cardOnly, setCardOnly] = useState(false);
+  const [deferred, setDeferred] = useState(false);
+  const [enlarged, setEnlarged] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const copying = sdState === 'loading' || sdState === 'copying';
 
   const unlock = device?.unlock || {};
   const connected = !!device?.connected && device?.mode !== 'ptp';
@@ -46,25 +48,20 @@ export default function SdExtensionWizard({
   const ramState = unlock.ramLuminolState || (unlock.ramLuminol ? 'staged' : 'stock');
   const ramLoaded = ramState === 'active';
   const ramStaged = ramState === 'staged';
-  const activated = flashInstalled || ramLoaded || ramStaged;
-  const total = mode === 'uninstall' ? 4 : 5;
-  const stageOk = !!stageResult?.ok && (stageResult?.staged || stageResult?.ok === true);
+  const total = cardOnly ? 3 : mode === 'uninstall' ? 4 : 5;
+  const progress = cardOnly && step >= 4 ? step - 2 : step;
   const staged = !!stageResult?.staged;
-  const verified = !!verifyResult?.verified || !!verifyResult?.ok;
+  const verified = verifyResult?.ok === true && verifyResult?.verified === true;
 
-  useEffect(() => {
-    if (preview || step !== 1 || autoJumped.current) return undefined;
-    if (!connected || !supported || activated) return undefined;
-    const timer = setTimeout(() => {
-      autoJumped.current = true;
-      setStep(2);
-    }, 1400);
-    return () => clearTimeout(timer);
-  }, [preview, step, connected, supported, activated]);
-
-  useEffect(() => {
-    if (mode === 'uninstall' && step > 4) setStep(4);
-  }, [mode, step]);
+  function startMode(nextMode) {
+    setMode(nextMode);
+    setAck(false);
+    setStageError('');
+    setStageResult(null);
+    setVerifyError('');
+    setVerifyResult(null);
+    setStep(2);
+  }
 
   async function connect() {
     await onRefresh?.(true);
@@ -75,7 +72,7 @@ export default function SdExtensionWizard({
     setStageResult(null);
     try {
       const res = await onStage?.({ action: mode });
-      if (res && res.ok !== false) setStageResult(res);
+      if (res?.ok && res?.staged) setStageResult(res);
       else setStageError(res?.error || t('wiz.failed'));
     } catch (error) {
       setStageError(error?.message || String(error));
@@ -85,6 +82,7 @@ export default function SdExtensionWizard({
   async function verify() {
     setVerifyError('');
     setVerifyResult(null);
+    setStageError('');
     try {
       const res = await onVerify?.({ action: mode });
       setVerifyResult(res || { ok: false, error: t('wiz.failed') });
@@ -94,9 +92,22 @@ export default function SdExtensionWizard({
   }
 
   async function cancelStaged() {
-    try { await onCancel?.(); } catch { /* best effort */ }
-    setStageResult(null);
-    setStep(1);
+    setConfirmCancel(false);
+    setVerifyError('');
+    setVerifyResult(null);
+    try {
+      const result = await onCancel?.();
+      if (!result?.ok) {
+        setVerifyError(result?.error || t('wiz.cancelFailed'));
+        return;
+      }
+      setStageResult(null);
+      setAck(false);
+      setMode('install');
+      setStep(1);
+    } catch (error) {
+      setVerifyError(error?.message || t('wiz.cancelFailed'));
+    }
   }
 
   async function copySd() {
@@ -104,11 +115,10 @@ export default function SdExtensionWizard({
     setSdState('loading');
     try {
       const files = await loadSdPackage();
-      setSdFiles(files);
       setSdState('copying');
       const res = await onCopySd?.(files);
       if (res?.canceled) { setSdState('idle'); return; }
-      if (res?.ok) { setSdState('copied'); setReinsertOpen(true); }
+      if (res?.ok) { setSdState('copied'); setDeferred(false); setStep(5); }
       else { setSdState('error'); setSdError(res?.error || t('wiz.s5.copyFailed')); }
     } catch (error) {
       setSdState('error');
@@ -117,9 +127,26 @@ export default function SdExtensionWizard({
   }
 
   function back() {
-    if (step === 1) { onClose?.(); return; }
-    setStep(current => Math.max(1, current - 1));
+    if (enlarged) { setEnlarged(false); return; }
+    if (helpOpen) { setHelpOpen(false); return; }
+    if (confirmCancel) { setConfirmCancel(false); return; }
+    if (busy || copying) return;
+    if (step === 1 || step === 4) { onClose?.(); return; }
+    if ((step === 2 || step === 3) && staged && !verified) {
+      setStep(3);
+      setConfirmCancel(true);
+      return;
+    }
+    if (step === 3 && verified) { setStep(4); return; }
+    if (step === 2) setMode('install');
+    setStep(current => current - 1);
   }
+
+  useEffect(() => {
+    if (!backHandlerRef) return;
+    backHandlerRef.current = back;
+    return () => { backHandlerRef.current = null; };
+  });
 
   function renderStep() {
     if (step === 1) {
@@ -179,12 +206,14 @@ export default function SdExtensionWizard({
               <div><span>{t('wiz.s1.footprintLabel')}</span><strong>2 KiB</strong></div>
             </div>
           </div>
-          <p className="wiz-step-desc">{t('wiz.s1.flashUninstallHint')}</p>
           <div className="wiz-foot">
-            <button type="button" className="wiz-primary is-danger" onClick={() => { setMode('uninstall'); setStep(2); }}>
+            <button type="button" className="wiz-primary" onClick={() => { setCardOnly(true); setStep(4); }}>
+              <FolderOpenOutlined />{t('wiz.card.title')}
+            </button>
+            <button type="button" className="wiz-secondary" onClick={() => startMode('uninstall')}>
               <UndoOutlined />{t('wiz.s1.uninstall')}
             </button>
-            <button type="button" className="wiz-secondary" onClick={() => { setMode('install'); setStep(2); }}>
+            <button type="button" className="wiz-secondary" onClick={() => startMode('install')}>
               {t('wiz.s1.reinstall')}
             </button>
           </div>
@@ -197,7 +226,7 @@ export default function SdExtensionWizard({
             <p className="wiz-step-desc" style={{ marginTop: 8 }}>{t('wiz.s1.ramHint')}</p>
           </div>
           <div className="wiz-foot">
-            <button type="button" className="wiz-primary" onClick={() => { setMode('install'); setStep(2); }}>{t('wiz.s1.upgradeToFlash')}</button>
+            <button type="button" className="wiz-primary" onClick={() => startMode('install')}>{t('wiz.s1.upgradeToFlash')}</button>
             <button type="button" className="wiz-secondary" onClick={() => onSetRam?.(false)}>{t('wiz.s1.restoreRam')}</button>
           </div>
         </StepFrame>;
@@ -208,11 +237,10 @@ export default function SdExtensionWizard({
           <div className="wiz-chip-row">
             <span className="wiz-chip is-ok"><CheckCircleFilled /> {device?.model || 'DC-S5'}</span>
             <span className="wiz-chip is-ok">{t('wiz.s1.fwOk', { v: device?.body_version || '2.9' })}</span>
-            <span className="wiz-chip">{t('wiz.s1.autoNext')}</span>
           </div>
         </div>
         <div className="wiz-foot">
-          <button type="button" className="wiz-primary" onClick={() => setStep(2)}>{t('wiz.next')}</button>
+          <button type="button" className="wiz-primary" onClick={() => startMode('install')}>{t('wiz.next')}</button>
         </div>
       </StepFrame>;
     }
@@ -245,25 +273,18 @@ export default function SdExtensionWizard({
                 {busy ? t('wiz.working') : uninstall ? t('wiz.s2.confirmUninstall') : t('wiz.s2.confirm')}
               </button>
             : <button type="button" className="wiz-primary" onClick={() => setStep(3)}>{t('wiz.s2.goTrigger')}</button>}
-          {!staged && <button type="button" className="wiz-secondary" onClick={() => setStep(1)}>{t('wiz.prev')}</button>}
+          {!staged && <button type="button" className="wiz-secondary" onClick={back} disabled={busy}>{t('wiz.prev')}</button>}
         </div>
       </StepFrame>;
     }
 
     if (step === 3) {
       return <StepFrame
-        art={<MenuGuideArt />}
-        title={mode === 'uninstall' ? t('wiz.s3.uninstallTitle') : t('wiz.s3.title')}
-        desc={t('wiz.s3.desc')}
+        title={t('wiz.guide.title')}
+        desc={t('wiz.guide.intro')}
       >
-        <div className="wiz-card">
-          <ul className="wiz-list">
-            <li><i>1</i>{t('wiz.s3.step1')}</li>
-            <li><i>2</i>{t('wiz.s3.step2')}</li>
-            <li><i>3</i>{t('wiz.s3.step3')}</li>
-          </ul>
-          <div className="wiz-tip"><WarningOutlined />{t('wiz.s3.keepUsb')}</div>
-        </div>
+        <MenuGuideArt enlarged={enlarged} setEnlarged={setEnlarged} />
+        {!verified && <p className="wiz-tip">{t('wiz.guide.phone')}</p>}
         {verifyError && <ResultBar tone="error" title={t('wiz.failed')} icon={<WarningOutlined />}>{verifyError}</ResultBar>}
         {verifyResult && (verified
           ? <ResultBar tone="ok" title={t('wiz.s3.verifiedTitle')} icon={<CheckCircleFilled />}>{t('wiz.s3.verifiedDesc')}</ResultBar>
@@ -276,68 +297,53 @@ export default function SdExtensionWizard({
                 {busy ? <LoadingOutlined spin /> : <CheckCircleFilled />}{busy ? t('wiz.working') : t('wiz.s3.verify')}
               </button>
             : <button type="button" className="wiz-primary" onClick={() => setStep(4)}>{t('wiz.next')}</button>}
-          {!verified && <button type="button" className="wiz-secondary" disabled={busy} onClick={cancelStaged}>{t('wiz.s3.cancel')}</button>}
+          {!verified && <button type="button" className="wiz-secondary" disabled={busy} onClick={() => setConfirmCancel(true)}>{t('wiz.s3.cancel')}</button>}
         </div>
+      </StepFrame>;
+    }
+
+    if (step === 4 && mode === 'uninstall') {
+      return <StepFrame art={<ArtFinish />} title={t('wiz.s4.title')} desc={t('wiz.s4.uninstallDesc')}>
+        <ol className="wiz-card sd-instructions">
+          <li>{t('wiz.s4.step1')}</li><li>{t('wiz.s4.step2')}</li><li>{t('wiz.s4.uninstallStep3')}</li>
+        </ol>
+        <div className="wiz-foot"><button type="button" className="wiz-primary" onClick={onClose}>{t('wiz.finish')}</button></div>
       </StepFrame>;
     }
 
     if (step === 4) {
-      return <StepFrame
-        art={<ArtFinish />}
-        title={t('wiz.s4.title')}
-        desc={mode === 'uninstall' ? t('wiz.s4.uninstallDesc') : t('wiz.s4.desc')}
-      >
+      return <StepFrame art={<ArtSdCard />} title={t('wiz.card.title')}
+        desc={t(cardOnly ? 'wiz.card.installed' : 'wiz.card.verified')}>
         <div className="wiz-card">
-          <ul className="wiz-list">
-            <li><i>1</i>{t('wiz.s4.step1')}</li>
-            <li><i>2</i>{t('wiz.s4.step2')}</li>
-            {mode === 'uninstall'
-              ? <li><i>3</i>{t('wiz.s4.uninstallStep3')}</li>
-              : <><li><i>3</i>{t('wiz.s4.step3')}</li><li><i>4</i>{t('wiz.s4.step4')}</li></>}
-          </ul>
+          <ol className="sd-instructions">
+            <li>{t(cardOnly ? 'wiz.card.disconnect' : 'wiz.card.restart')}</li>
+            <li>{t('wiz.card.files')}</li>
+          </ol>
         </div>
+        {sdError && <ResultBar tone="error" title={t('wiz.s5.copyFailed')}>{sdError}</ResultBar>}
         <div className="wiz-foot">
-          <button type="button" className="wiz-primary" onClick={() => (mode === 'uninstall' ? onClose?.() : setStep(5))}>{t('wiz.done')}</button>
+          <button type="button" className="wiz-primary" disabled={copying} onClick={copySd}>
+            {copying ? <LoadingOutlined spin /> : <FolderOpenOutlined />}{t(copying ? 'wiz.s5.copying' : 'wiz.card.copy')}
+          </button>
+          <button type="button" className="wiz-secondary" disabled={copying}
+            onClick={() => { setDeferred(false); setStep(5); }}>{t('wiz.card.ready')}</button>
+          <button type="button" className="wiz-link" disabled={copying}
+            onClick={() => { setDeferred(true); setStep(5); }}>{t('wiz.card.later')}</button>
         </div>
       </StepFrame>;
     }
 
-    return <StepFrame
-      art={<ArtSdCard />}
-      title={t('wiz.s5.title')}
-      desc={t('wiz.s5.desc')}
-    >
-      <div className="wiz-card">
-        <div className="wiz-card__head"><strong>{t('wiz.s5.files')}</strong><span className="wiz-chip is-ok">{t('wiz.s5.optional')}</span></div>
-        <div className="wiz-kv">
-          <div><span>S5_DK.BIN</span><strong>{t('wiz.s5.fileCore')}</strong></div>
-          <div><span>MODS/</span><strong>{t('wiz.s5.fileMods')}</strong></div>
-        </div>
-        <ul className="wiz-list">
-          <li><i>1</i>{t('wiz.s5.step1')}</li>
-          <li><i>2</i>{t('wiz.s5.step2')}</li>
-          <li><i>3</i>{t('wiz.s5.step3')}</li>
-        </ul>
-      </div>
-      {sdError && <ResultBar tone="error" title={t('wiz.failed')} icon={<WarningOutlined />}>{sdError}</ResultBar>}
-      {sdState === 'copied' && <ResultBar tone="ok" title={t('wiz.s5.copiedTitle')} icon={<CheckCircleFilled />}>{t('wiz.s5.copiedDesc')}</ResultBar>}
+    return <StepFrame art={deferred ? <ArtSdCard /> : <ArtFinish />}
+      title={t(deferred ? 'wiz.card.pending' : 'wiz.card.firstUse')}
+      desc={t(deferred ? 'wiz.card.resume' : 'wiz.card.insert')}>
+      {!deferred && <div className="wiz-card">
+        {sdState === 'copied' && <strong>{t('wiz.s5.copiedTitle')}</strong>}
+        <ol className="sd-instructions"><li>{t('wiz.s4.step3')}</li><li>{t('wiz.s4.step4')}</li></ol>
+      </div>}
       <div className="wiz-foot">
-        {sdState !== 'copied' && <button type="button" className="wiz-primary" disabled={busy || sdState === 'loading' || sdState === 'copying'} onClick={copySd}>
-          {(sdState === 'loading' || sdState === 'copying') ? <LoadingOutlined spin /> : <FolderOpenOutlined />}
-          {(sdState === 'loading' || sdState === 'copying') ? t('wiz.s5.copying') : t('wiz.s5.copy')}
-        </button>}
-        {sdState === 'copied' && <button type="button" className="wiz-primary" onClick={onClose}><CheckCircleFilled />{t('wiz.finish')}</button>}
-        <button type="button" className="wiz-secondary" onClick={onClose}>{t('wiz.s5.skip')}</button>
+        <button type="button" className="wiz-primary" onClick={onClose}>{t(deferred ? 'wiz.close' : 'wiz.card.seen')}</button>
+        <button type="button" className="wiz-secondary" onClick={() => setStep(4)}>{t('wiz.card.title')}</button>
       </div>
-      {reinsertOpen && <Modal
-        title={t('wiz.s5.reinsertTitle')}
-        primary={t('wiz.finish')}
-        secondary={t('wiz.s5.reinsertLater')}
-        onPrimary={() => { setReinsertOpen(false); onClose?.(); }}
-        onSecondary={() => setReinsertOpen(false)}
-      >
-        <p>{t('wiz.s5.reinsertDesc')}</p>
-      </Modal>}
     </StepFrame>;
   }
 
@@ -345,9 +351,11 @@ export default function SdExtensionWizard({
     <Wizard
       title={t('wiz.sdext.title')}
       subtitle={t('wiz.sdext.subtitle')}
-      step={Math.min(step, total)}
+      step={Math.min(progress, total)}
       total={total}
       onClose={back}
+      backDisabled={busy || copying}
+      backLabel={t(step === 3 && verified ? 'wiz.next' : step === 1 || step === 4 ? 'wiz.close' : 'wiz.prev')}
       onHelp={() => setHelpOpen(true)}
       helpLabel={t('wiz.sdext.helpTitle')}
       footer={<>
@@ -356,6 +364,10 @@ export default function SdExtensionWizard({
     >
       {renderStep()}
     </Wizard>
+    {confirmCancel && <Modal title={t('wiz.s3.cancel')} primary={t('wiz.s3.cancel')} secondary={t('wiz.stay')}
+      onPrimary={cancelStaged} onSecondary={() => setConfirmCancel(false)}>
+      <p>{t('wiz.cancelHint')}</p>
+    </Modal>}
     {helpOpen && <Modal
       title={t('wiz.sdext.helpTitle')}
       primary={t('wiz.gotIt')}
@@ -374,7 +386,7 @@ export default function SdExtensionWizard({
 
 function StepFrame({ art, title, desc, children }) {
   return <>
-    <div className="wiz-hero">{art}</div>
+    {art && <div className="wiz-hero">{art}</div>}
     <h2 className="wiz-step-title">{title}</h2>
     <p className="wiz-step-desc">{desc}</p>
     {children}

@@ -191,86 +191,26 @@
   .wiz-art .dash, .wiz-art .pulse, .wiz-art .tap, .wiz-art .swipe, .wiz-modal { animation: none !important; }
 }
 
-/* Recording-quality menu guide (LUT-guide illustration language) */
-.rg { display: grid; gap: 8px; padding: 8px 8px 4px; }
-.rg-main { border-radius: 14px; overflow: hidden; border: 1px solid #334155; box-shadow: 0 8px 20px rgba(15, 23, 42, .16); }
-.rg-main .s5-screen { width: 100%; }
-.rg-main .s5-screen__row.is-selected {
-  position: relative;
-  z-index: 2;
-  box-shadow: 0 0 0 2px #2563eb, 0 0 16px rgba(37, 99, 235, .55);
-  animation: rgGlow 1.7s ease-in-out infinite;
-}
-.rg-keys { display: flex; align-items: center; gap: 10px; }
-.rg-key {
-  position: relative;
-  flex: none;
-  padding: 8px 13px;
-  border-radius: 999px;
-  background: #111827;
-  color: #e2e8f0;
-  font-size: 10.5px;
-  font-weight: 750;
-  letter-spacing: .2px;
-  box-shadow: inset 0 0 0 1px #334155;
-}
-.rg-key::after {
-  content: '';
-  position: absolute;
-  inset: -4px;
-  border-radius: inherit;
-  border: 2px solid #2563eb;
-  animation: rgPulse 1.7s ease-in-out infinite;
-}
-.rg-steps { display: flex; gap: 4px; flex: 1; min-width: 0; }
-.rg-steps span {
-  flex: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 5px 3px;
-  border-radius: 9px;
-  background: #eef4ff;
-  color: #1e40af;
-  font-size: 10.5px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-.rg-steps i {
-  display: grid;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #2563eb;
-  color: #fff;
-  font-size: 8.5px;
-  font-style: normal;
-}
-.rg-zoom { display: flex; align-items: center; gap: 9px; }
-.rg-zoom > .s5-screen {
-  width: 54%;
-  flex: none;
-  border-radius: 9px;
-  overflow: hidden;
-  border: 1px solid #334155;
-}
-.rg-quality .s5-screen__heading { color: #ff7b7b; border-bottom-color: #7c3a3a; }
-.rg-zoom__copy { min-width: 0; display: grid; gap: 3px; }
-.rg-zoom__copy strong { font-size: 12px; color: #0f172a; }
-.rg-zoom__copy small { font-size: 10.5px; color: #64748b; line-height: 1.4; }
-@keyframes rgGlow {
-  0%, 100% { box-shadow: 0 0 0 2px #2563eb, 0 0 8px rgba(37, 99, 235, .35); }
-  50% { box-shadow: 0 0 0 2px #60a5fa, 0 0 20px rgba(37, 99, 235, .65); }
-}
-@keyframes rgPulse {
-  0%, 100% { opacity: .35; transform: scale(.97); }
-  50% { opacity: 1; transform: scale(1.04); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .rg-main .s5-screen__row.is-selected, .rg-key::after { animation: none !important; }
-}
+/* Recording quality menu diagrams */
+.sd-guide { margin-top: 12px; border-radius: 16px; border: 1px solid var(--line); background: #fff; overflow: hidden; }
+.sd-guide__pages { display: flex; gap: 4px; padding: 5px; }
+.sd-guide__pages button { flex: 1; min-height: 44px; border: 0; border-radius: 10px; color: #475569; background: transparent; font: inherit; }
+.sd-guide__pages button[aria-pressed="true"] { background: #eaf1ff; color: #174999; font-weight: 700; }
+.sd-guide figure { margin: 0; }
+.sd-guide__preview { display: grid; place-items: center; position: relative; width: 100%; aspect-ratio: 5 / 3; padding: 0; border: 0; background: #15151b; cursor: zoom-in; }
+.sd-guide__screen { display: block; width: 100%; height: auto; }
+.sd-guide__pages .sd-guide__zoom { flex: 0 0 44px; font-size: 18px; }
+.sd-guide figcaption { padding: 12px 14px; font-size: 14px; line-height: 1.55; }
+.sd-guide__dialog { padding: 0; width: min(960px, 100%); max-width: 100%; max-height: 100%; border: 0; background: #18191e; color: white; }
+.sd-guide__dialog::backdrop { background: rgba(0, 0, 0, .8); }
+.sd-guide__dialog header { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; }
+.sd-guide__dialog header button { min-height: 44px; border: 0; background: transparent; color: white; }
+.sd-guide__detail { overflow: auto; max-height: calc(100dvh - 54px); }
+.sd-guide__detail .sd-guide__screen { display: block; width: max(100%, 760px); max-width: none; }
+.sd-instructions { margin: 0; padding-inline-start: 1.4em; font-size: 14px; line-height: 1.6; }
+.sd-instructions li + li { margin-top: 8px; }
+.wiz-card.sd-instructions { margin-top: 14px; padding: 14px 14px 14px 2.5em; }
+.wiz-icon-btn:disabled, .wiz-secondary:disabled, .wiz-link:disabled { opacity: .5; }
 /* Pin each step's action row to the bottom of the sheet */
 .wiz-body { display: flex; flex-direction: column; }
 .wiz-body > * { flex: none; }

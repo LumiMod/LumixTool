@@ -77,6 +77,7 @@ function MobileAppShell() {
   const [lutSession, setLutSession] = useState(page === 'lut' ? 1 : 0);
   const [lutPending, setLutPending] = useState(false);
   const lutBack = useRef(null);
+  const sdBack = useRef(null);
   const returnFocus = useRef(null);
   useEffect(() => {
     const restorePage = () => {
@@ -104,6 +105,7 @@ function MobileAppShell() {
         setModelPickerOpen(false);
         return true;
       }
+      if (pageRef.current === 'sdext' && sdBack.current) { sdBack.current(); return true; }
       if (pageRef.current) {
         goBack();
         return true;
@@ -749,7 +751,7 @@ function MobileAppShell() {
           onCancel={sdCancel}
           onCopySd={copySdPackage}
           initialStep={previewNav?.page === 'sdext' ? previewNav.step : 1}
-          preview={!!previewNav}
+          backHandlerRef={sdBack}
         />}
 
         {/* 恢复原厂 · 全屏引导 */}
