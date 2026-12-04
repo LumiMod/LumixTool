@@ -5,7 +5,7 @@ import {
 } from '@ant-design/icons';
 import Wizard, { Modal, ResultBar } from '../../components/wizard/Wizard';
 import MenuGuideArt from '../../components/wizard/MenuGuideArt';
-import { ArtConnect, ArtFinish, ArtFlash, ArtSdCard, ArtUninstall } from '../../components/wizard/Illustrations';
+import { ArtConnect, ArtFlash, ArtSdCard, ArtUninstall } from '../../components/wizard/Illustrations';
 import { useI18n } from '../../i18n';
 
 export default function SdExtensionWizard({
@@ -138,8 +138,16 @@ export default function SdExtensionWizard({
       return;
     }
     if (step === 3 && verified) { setStep(4); return; }
+    if (step === 5) { returnToCardOptions(); return; }
     if (step === 2) setMode('install');
     setStep(current => current - 1);
+  }
+
+  function returnToCardOptions() {
+    setSdState('idle');
+    setSdError('');
+    setDeferred(false);
+    setStep(4);
   }
 
   useEffect(() => {
@@ -303,7 +311,7 @@ export default function SdExtensionWizard({
     }
 
     if (step === 4 && mode === 'uninstall') {
-      return <StepFrame art={<ArtFinish />} title={t('wiz.s4.title')} desc={t('wiz.s4.uninstallDesc')}>
+      return <StepFrame title={t('wiz.s4.title')} desc={t('wiz.s4.uninstallDesc')}>
         <ol className="wiz-card sd-instructions">
           <li>{t('wiz.s4.step1')}</li><li>{t('wiz.s4.step2')}</li><li>{t('wiz.s4.uninstallStep3')}</li>
         </ol>
@@ -333,7 +341,7 @@ export default function SdExtensionWizard({
       </StepFrame>;
     }
 
-    return <StepFrame art={deferred ? <ArtSdCard /> : <ArtFinish />}
+    return <StepFrame art={deferred && <ArtSdCard />}
       title={t(deferred ? 'wiz.card.pending' : 'wiz.card.firstUse')}
       desc={t(deferred ? 'wiz.card.resume' : 'wiz.card.insert')}>
       {!deferred && <div className="wiz-card">
@@ -342,7 +350,7 @@ export default function SdExtensionWizard({
       </div>}
       <div className="wiz-foot">
         <button type="button" className="wiz-primary" onClick={onClose}>{t(deferred ? 'wiz.close' : 'wiz.card.seen')}</button>
-        <button type="button" className="wiz-secondary" onClick={() => setStep(4)}>{t('wiz.card.title')}</button>
+        <button type="button" className="wiz-secondary" onClick={returnToCardOptions}>{t('wiz.card.title')}</button>
       </div>
     </StepFrame>;
   }
