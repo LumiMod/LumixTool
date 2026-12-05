@@ -44,6 +44,8 @@ final class MobileView extends WebView {
         getSettings().setDomStorageEnabled(true);
         getSettings().setAllowFileAccess(false);
         getSettings().setAllowContentAccess(false);
+        // Network access belongs to the native official download flow only.
+        getSettings().setBlockNetworkLoads(true);
         WebViewAssetLoader assets = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(activity)).build();
         setWebViewClient(new WebViewClient() {

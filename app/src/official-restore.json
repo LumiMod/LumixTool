@@ -1,0 +1,14 @@
+{
+  "modelId": "dc-s5",
+  "version": "2.9",
+  "archiveName": "S5___V29.zip",
+  "archiveBytes": 87765879,
+  "archiveSha256": "bfba5856b8c8997e671d3a8ccdaeb443cabccc3057fc2baddcad63d18684a471",
+  "fileName": "S5___V29.bin",
+  "fileBytes": 90238464,
+  "fileSha256": "b2ec4aeec209693b874df8dfdf11fc85b38fa4675b44ec554b7a167f430827e1",
+  "recoveryName": "MC801.upd",
+  "licensePageUrl": "https://av.jpn.support.panasonic.com/support/global/cs/dsc/download/ff/dl/s5_dl.html",
+  "licenseUrl": "https://av.jpn.support.panasonic.com/support/global/cs/dsc/download/license_en.html",
+  "formUrl": "https://av.jpn.support.panasonic.com/support/cgi-bin/global_cs/dsc/download_s.cgi"
+}

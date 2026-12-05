@@ -1,5 +1,5 @@
 import { Alert, Badge, Button, Checkbox, ConfigProvider, Dropdown, Flex, Layout, Menu, Select, Space, Typography, theme } from 'antd';
-import { CameraOutlined, CheckOutlined, DownOutlined, ExperimentOutlined, ReloadOutlined, SettingOutlined, UsbOutlined } from '@ant-design/icons';
+import { CameraOutlined, CheckOutlined, DownOutlined, ExperimentOutlined, ReloadOutlined, SettingOutlined, UndoOutlined, UsbOutlined } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './styles.css';
 import './components/ConnectionGuide.css';
@@ -9,6 +9,8 @@ import { tools } from './tools';
 import ConnectionGuide from './components/ConnectionGuide';
 import Settings from './components/Settings';
 import LanguagePicker from './components/LanguagePicker';
+import FactoryRestoreWizard from './tools/restore/FactoryRestoreWizard';
+import officialRestore from './official-restore.json';
 import { I18nProvider, useI18n } from './i18n';
 import { CameraModelProvider, useCameraModel } from './cameraModels';
 
@@ -50,6 +52,7 @@ function DesktopApp() {
   const { modelId, model: cameraModel, models, setModelId } = useCameraModel();
   const device = useDevice(typeof window !== 'undefined' ? window.api : null);
   const [page, setPage] = useState('connection');
+  const [restoreOpen, setRestoreOpen] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const availableTools = useMemo(
     () => tools.filter(tool => cameraModel.desktopTools.includes(tool.id)),
@@ -72,6 +75,7 @@ function DesktopApp() {
   const menuItems = [
     { key: 'connection', id: 'navConnection', icon: <UsbOutlined />, label: t('nav.connection') },
     { type: 'group', label: t('nav.tools'), children: availableTools.map(tool => ({ key: tool.id, icon: tool.icon, label: TOOL_I18N[tool.id] ? t(TOOL_I18N[tool.id].title) : tool.title, 'data-tool': tool.id })) },
+    ...(modelId === officialRestore.modelId ? [{ key: 'restore', id: 'navRestore', icon: <UndoOutlined />, label: t('wiz.restore.title') }] : []),
     { type: 'divider' },
     { key: 'settings', id: 'navSettings', icon: <SettingOutlined />, label: t('nav.settings') },
   ];
@@ -81,7 +85,8 @@ function DesktopApp() {
       <div className="sidebar-content">
         <div className="desktop-brand"><span className="brand-icon" aria-hidden="true"><CameraOutlined /></span><span>Lumix<span className="brand-light">Tool</span></span></div>
         <nav aria-label={t('nav.tools')}><Menu mode="inline" className="rail-menu" inlineIndent={14}
-          selectedKeys={[page]} items={menuItems} onClick={({ key }) => setPage(key)} /></nav>
+          selectedKeys={[restoreOpen ? 'restore' : page]} items={menuItems}
+          onClick={({ key }) => key === 'restore' ? setRestoreOpen(true) : setPage(key)} /></nav>
       </div>
     </Sider>
     <Layout className="desktop-main">
@@ -164,6 +169,10 @@ function DesktopApp() {
       </Content>
       {busy && <div className="operation-strip" role="status">{t('status.keepUsb', { label: busy.label })}</div>}
     </Layout>
+    {restoreOpen && <FactoryRestoreWizard modelId={modelId} onClose={() => setRestoreOpen(false)}
+      onGetOfficialRestore={opts => window.api.getOfficialRestore(opts)}
+      onFetchOfficialRestore={opts => window.api.fetchOfficialRestore(opts)}
+      onSaveOfficialRestore={opts => window.api.saveOfficialRestore(opts)} />}
   </Layout>;
 }
 

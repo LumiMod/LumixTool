@@ -12,6 +12,16 @@ export default defineConfig(({ command, mode }) => ({
   base: './',
   define: { __APP_VERSION__: JSON.stringify(version) },
   plugins: [react(), {
+    name: 'android-restore-catalog',
+    generateBundle() {
+      if (mode === 'android') {
+        this.emitFile({
+          type: 'asset', fileName: 'official-restore.json',
+          source: readFileSync(new URL('./src/official-restore.json', import.meta.url)),
+        });
+      }
+    },
+  }, {
     name: 'lumix-palette',
     transformIndexHtml() {
       return [{ tag: 'style', children: themeStyles(mode === 'android'), injectTo: 'head' }];

@@ -85,11 +85,13 @@
 
 ---
 
-## 四、恢复原厂：全屏 2 步引导
+## 四、恢复原厂的两步引导
+
+Android 和 Windows 均可在「恢复原厂」内获取 [Panasonic DC-S5 官方 2.9 固件](https://av.jpn.support.panasonic.com/support/global/cs/dsc/download/ff/dl/s5.html)。首次使用需联网，在应用内查看并同意[松下软件许可协议](https://av.jpn.support.panasonic.com/support/global/cs/dsc/download/ff/dl/s5_dl.html)后下载约 88 MB。校验通过的固件会保存在应用私有目录中，后续可以离线备卡。安装包不含松下固件，DC-S5D 不适用。
 
 | 步骤 | 内容 |
 | :--- | :--- |
-| 1 · 准备 SD 卡 | 选择官方固件 → Safe Update 校验 → 拷贝官方 `.bin` 与 `MC801.upd` 到 SD 卡根目录；明确提示不要同时放 `MC801e.upd` |
+| 1 · 准备 SD 卡 | 点击「获取官方固件」，按相机状态选择恢复方式，应用自动填入 `S5___V29.bin` 或 `MC801.upd`。选择 SD 卡根目录保存，等待读回校验通过后安全弹出。已备好卡的用户可直接查看引导。 |
 | 2 · 两种救砖方式 | 方式一（能开机）：菜单「固件更新」；方式二（黑屏/按键失灵）：SD 槽 1 放 `MC801.upd`、拨盘自拍计时、先 ON、按住 AF-ON + PLAY、插满电电池进通道 4；附注意事项 |
 
 <table>
@@ -98,7 +100,7 @@
 <td><img src="images/one-click-sd-extension/restore-step2-guide.png" alt="两种救砖方式" width="300"></td>
 </tr>
 <tr>
-<td align="center">① 官方固件 + MC801.upd</td>
+<td align="center">① 按相机状态保存一份固件</td>
 <td align="center">② 菜单更新 / 通道 4 盲刷</td>
 </tr>
 </table>
@@ -128,7 +130,7 @@
 - **SD 扩展包**：`app/public/luminol/` 内置 `S5_DK.BIN` + `MODS/`（12 个文件，由构建复制到 `renderer-dist` / Android assets）。
   - Windows 的「固件安全更新」页提供「先准备 SD 卡」。PC(Storage) 入口优先打开唯一匹配的可移动卷。匹配条件为 LUMIX 卷标、DCIM 目录或 S5_DK.BIN 文件。出现多个匹配、检测超时或使用读卡器时，用户手动选目录。主进程沿用原有路径限制和 4 MiB 上限。
   - Android 通过系统目录选择器（SAF）访问卡。两端都会覆盖旧文件，并在关闭写入句柄后逐个按字节回读。校验失败时停在备卡页，可重试。
-- 恢复原厂复用 `copyFirmwareToSd`：同一份已校验官方固件可分别以原名与 `MC801.upd` 拷贝。
+- 恢复原厂通过独立的获取、下载和保存接口处理。两端读取 `app/src/official-restore.json`，对照项目从原厂样本计算的大小和 SHA-256 校验 ZIP、解压的 BIN、缓存及保存的目标文件。`MC801.upd` 是向导使用的另一个文件名，内容与原厂 BIN 逐字节相同。校验通过仅表示备卡成功。实际恢复结果需要在相机上确认。
 
 ### 5.3 预览与截图
 

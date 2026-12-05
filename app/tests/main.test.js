@@ -282,6 +282,20 @@ test('preload sends the SD verification request to a separate channel', () => {
   const options = { files: [], cardMethod: 'pcstorage' };
   assert.deepEqual(api.verifySdPackage(options), ['verify-sd-package', options]);
   assert.deepEqual(api.copySdPackage(options), ['copy-sd-package', options]);
+  const restore = { modelId: 'dc-s5', kind: 'bin' };
+  assert.deepEqual(api.getOfficialRestore(restore), ['get-official-restore', restore]);
+  assert.deepEqual(api.fetchOfficialRestore(restore), ['fetch-official-restore', restore]);
+  assert.deepEqual(api.saveOfficialRestore(restore), ['save-official-restore', restore]);
+});
+
+test('official restore IPC rejects unrelated camera models before opening a picker', async () => {
+  const { handlers, calls } = await launch();
+  for (const action of ['get', 'fetch', 'save']) {
+    const result = await handlers.get(action + '-official-restore')({}, { modelId: 'dc-s5d', kind: 'bin' });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'RESTORE_MODEL');
+  }
+  assert.equal(calls.length, 0);
 });
 
 test('main serializes apply, restore and status; forwards PCM payload unchanged; keeps progress IPC', async () => {

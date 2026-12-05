@@ -60,6 +60,8 @@ public final class CameraActivity extends Activity {
     private UsbManager usb;
     private LumixStorage storage;
     private MobileView web;
+    private final OfficialRestoreBridge officialRestore =
+            new OfficialRestoreBridge(this, (id, result) -> web.resolve(id, result));
     private volatile boolean mockMode = false;
 
     private volatile CountDownLatch permissionLatch;
@@ -173,6 +175,8 @@ public final class CameraActivity extends Activity {
             finishCopyFirmwareToSd(result, data);
         } else if (request == MobileView.PICK_SD_TREE) {
             finishCopySdPackage(result, data);
+        } else if (request == OfficialRestoreBridge.SAVE) {
+            officialRestore.onResult(result, data);
         }
     }
 
@@ -202,6 +206,7 @@ public final class CameraActivity extends Activity {
     }
 
     private void handleRpc(String requestId, String method, String payloadJson) {
+        if (officialRestore.invoke(requestId, method, payloadJson)) return;
         if ("openExternal".equals(method)) {
             try {
                 JSONObject args = parsePayload(payloadJson);
@@ -1658,6 +1663,7 @@ public final class CameraActivity extends Activity {
         try { unregisterReceiver(receiver); } catch (Exception ignored) {}
         executor.shutdownNow();
         verifyExecutor.shutdownNow();
+        officialRestore.close();
         web.destroy();
         super.onDestroy();
     }

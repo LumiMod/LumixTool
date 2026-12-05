@@ -20,6 +20,9 @@ def palette = new groovy.json.JsonSlurper().parseText(
 android {
     namespace 'tools.lumix.mobile'
     compileSdk 35
+    compileOptions {
+        coreLibraryDesugaringEnabled true
+    }
     defaultConfig {
         resValue 'color', 'lumix_surface', palette.light.bg
         resValue 'color', 'lumix_accent', palette.light.accent
@@ -56,6 +59,8 @@ android {
 
 dependencies {
     implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'org.jsoup:jsoup:1.24.1'
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }

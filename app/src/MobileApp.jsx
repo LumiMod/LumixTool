@@ -13,6 +13,7 @@ import LutDirect from './tools/lut/LutDirect';
 import FirmwareUpdate from './tools/firmware/FirmwareUpdate';
 import SdExtensionWizard from './tools/sdext/SdExtensionWizard';
 import FactoryRestoreWizard from './tools/restore/FactoryRestoreWizard';
+import officialRestore from './official-restore.json';
 import Memory from './tools/memory/Memory';
 import { decodeAudio, MAX_SECONDS } from './tools/focus-sound/audio.mjs';
 import Waveform from './tools/focus-sound/Waveform';
@@ -585,12 +586,12 @@ function MobileAppShell() {
                 title={t('mobile.home.calTitle')}
                 openTool={openTool}
               />}
-              <MenuEntry
+              {cameraModel.id === officialRestore.modelId && <MenuEntry
                 id="restore"
                 icon={<UndoOutlined />}
                 title={t('mobile.home.restoreTitle')}
                 openTool={openTool}
-              />
+              />}
             </div>
           </section>
 
@@ -771,9 +772,10 @@ function MobileAppShell() {
         {page === 'restore' && <FactoryRestoreWizard
           backHandlerRef={restoreBack}
           onClose={goBack}
-          onPickFirmware={() => invokeNative('pickFirmware')}
-          onVerifyFirmware={opts => invokeNative('verifyFirmware', opts)}
-          onCopyFirmwareToSd={opts => invokeNative('copyFirmwareToSd', opts)}
+          modelId={cameraModel.id}
+          onGetOfficialRestore={opts => invokeNative('getOfficialRestore', opts)}
+          onFetchOfficialRestore={opts => invokeNative('fetchOfficialRestore', opts)}
+          onSaveOfficialRestore={opts => invokeNative('saveOfficialRestore', opts)}
           initialStep={previewNav?.page === 'restore' ? previewNav.step : 1}
         />}
 

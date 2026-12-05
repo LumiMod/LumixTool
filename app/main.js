@@ -6,6 +6,7 @@ const { app, BrowserWindow, ipcMain, dialog, nativeTheme, shell } = require('ele
 const { Runtime } = require('./runtime');
 const palette = require(path.join(__dirname, 'src', 'palette.json'));
 const windowBackground = () => (nativeTheme.shouldUseDarkColors ? palette.dark : palette.light).bg;
+const { createOfficialRestore } = require(path.join(__dirname, 'official-restore.js'));
 
 const LOG = path.join(os.tmpdir(), 'lumixtool_startup.log');
 function logLine(message) {
@@ -159,6 +160,22 @@ ipcMain.handle('verify-firmware', async (_event, filePath, options) => {
     return { ok: false, error: error.message || String(error) };
   }
 });
+const officialRestore = createOfficialRestore({
+  cacheDir: path.join(userData, 'official-restore'),
+  async chooseTarget(name) {
+    const root = await detectCameraSdRoot();
+    const result = await dialog.showSaveDialog(win, {
+      defaultPath: root ? path.join(root, name) : name,
+      filters: [{ name, extensions: [path.extname(name).slice(1)] }],
+      properties: ['showOverwriteConfirmation'],
+    });
+    return result.canceled ? null : result.filePath;
+  },
+});
+ipcMain.handle('get-official-restore', (_event, options) => officialRestore.get(options));
+ipcMain.handle('fetch-official-restore', (_event, options) => officialRestore.fetch(options));
+ipcMain.handle('save-official-restore', (_event, options) => officialRestore.save(options));
+
 ipcMain.handle('copy-firmware-to-sd', async (_event, options) => {
   const sourcePath = options?.sourcePath;
   const expectedSha256 = options?.expectedSha256;

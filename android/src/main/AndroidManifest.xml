@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.usb.host" android:required="true" />
     <application android:label="LumixTool" android:icon="@mipmap/lumix_launcher" android:theme="@style/LumixTheme">
         <activity

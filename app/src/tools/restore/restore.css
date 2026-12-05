@@ -1,0 +1,25 @@
+.wiz-body > .restore-license {
+  flex: 1 1 auto;
+  min-height: 6em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.restore-manual {
+  min-height: 44px;
+}
+
+.restore-options button {
+  background: var(--ui-fill);
+  border-color: var(--ui-border);
+}
+
+.restore-options button:hover,
+.restore-options button:focus-visible {
+  background: var(--ui-selected);
+  border-color: var(--ui-accent);
+}

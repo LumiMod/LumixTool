@@ -31,6 +31,8 @@
     "files": [
       "main.js",
       "src/palette.json",
+      "src/official-restore.json",
+      "official-restore.js",
       "preload.js",
       "runtime.js",
       "firmware-safety.js",
