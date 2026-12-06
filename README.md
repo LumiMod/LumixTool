@@ -121,6 +121,8 @@ LumixTool 是面向 Panasonic LUMIX 相机的本地离线工具箱。Windows、m
 
 ## 开发
 
+> 面向开发者与 AI Coding Agent：请先阅读 [`AGENTS.md`](AGENTS.md)（架构总览、单端改动速查与安全红线）与 [`CONTRIBUTING.md`](CONTRIBUTING.md)（单端贡献指引与 PR 流程）。
+
 ```sh
 cd app
 npm ci

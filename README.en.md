@@ -87,6 +87,8 @@ These screenshots show the home screen and USB connection guide from an earlier 
 
 ## Development
 
+> For contributors and AI coding agents: start with [`AGENTS.md`](AGENTS.md) (architecture overview, single-platform change matrix & safety red lines) and [`CONTRIBUTING.md`](CONTRIBUTING.md) (single-platform contribution guide & PR workflow).
+
 ```sh
 cd app
 npm ci
