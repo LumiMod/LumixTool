@@ -1641,11 +1641,52 @@ def write_pcm(svc, path, samples, idx, region_addr):
     return addr + HEADER_SIZE - 0x80000000
 
 
+class RetargetError(RuntimeError):
+    """Raised when updating a sound table slot is interrupted mid-write."""
+
+    def __init__(self, message, index, recovered, entry_hex=None):
+        super().__init__(message)
+        self.index = index
+        self.recovered = recovered
+        self.entry_hex = entry_hex
+
+
 def retarget(svc, idx, samples, pcm_virt):
     base = entry_addr(idx)
-    write_halfwords(svc, base + 4, struct.pack("<I", pcm_virt))
-    write_halfwords(svc, base + 0x14, struct.pack("<I", samples * 2))
-    return read_bytes(svc, base, 32)
+    orig = read_bytes(svc, base, 32)
+    try:
+        write_halfwords(svc, base + 4, struct.pack("<I", pcm_virt))
+        write_halfwords(svc, base + 0x14, struct.pack("<I", samples * 2))
+        return read_bytes(svc, base, 32)
+    except Exception as exc:
+        try:
+            write_halfwords(svc, base + 4, orig[4:8])
+            write_halfwords(svc, base + 0x14, orig[0x14:0x18])
+            restored = read_bytes(svc, base, 32)
+            if restored == orig:
+                raise RetargetError(
+                    "retarget interrupted (%s); rolled back slot %d to previous entry" % (exc, idx),
+                    index=idx,
+                    recovered=True,
+                    entry_hex=restored.hex(),
+                ) from exc
+            raise RetargetError(
+                "retarget interrupted (%s); rollback verification failed for slot %d; "
+                "restore stock entry or remove battery before retrying" % (exc, idx),
+                index=idx,
+                recovered=False,
+                entry_hex=restored.hex(),
+            ) from exc
+        except RetargetError:
+            raise
+        except Exception as rollback_exc:
+            raise RetargetError(
+                "retarget interrupted (%s) and rollback failed (%s) for slot %d; "
+                "slot may be inconsistent; restore stock entry or remove battery before retrying"
+                % (exc, rollback_exc, idx),
+                index=idx,
+                recovered=False,
+            ) from exc
 
 
 def cmd_apply(path, samples, idx, region_addr):
@@ -1658,7 +1699,18 @@ def cmd_apply(path, samples, idx, region_addr):
     try:
         require_writable(svc)
         pcm_virt = write_pcm(svc, path, samples, idx, region_addr)
-        e = retarget(svc, idx, samples, pcm_virt)
+        try:
+            e = retarget(svc, idx, samples, pcm_virt)
+        except RetargetError as exc:
+            print(json.dumps({
+                "ok": False,
+                "index": idx,
+                "recovered": exc.recovered,
+                "unrecovered": not exc.recovered,
+                "entry": exc.entry_hex,
+                "error": str(exc),
+            }))
+            return
         ok = (struct.unpack_from("<I", e, 4)[0] == pcm_virt
               and struct.unpack_from("<I", e, 0x14)[0] == samples * 2)
         print(json.dumps({"ok": ok, "index": idx, "entry": e.hex(),

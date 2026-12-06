@@ -224,3 +224,31 @@ test('mock driver states and installation outcomes never spawn Windows tools or 
   assert.equal(runtime.mockState.driverScenario, 'normal');
   assert.equal(runtime.mockState.driverResult, 'success');
 });
+
+test('unrecovered apply-slot blocks subsequent writes to that slot until restore succeeds', async t => {
+  const { options } = fixture(t, { platform: 'darwin' });
+  const runtime = new Runtime(options);
+  const calls = [];
+  runtime.run = async args => {
+    calls.push(args[0]);
+    if (args[0] === 'apply-slot' && calls.length === 1) {
+      return { ok: false, index: 1, recovered: false, unrecovered: true, error: 'retarget interrupted and rollback failed' };
+    }
+    return { ok: true, index: 1 };
+  };
+  const payload = { index: 1, pcm: new ArrayBuffer(4), samples: 2, regionAddr: START };
+  const first = await runtime.applySlot(payload);
+  assert.equal(first.ok, false);
+  assert.equal(first.unrecovered, true);
+
+  const blocked = await runtime.applySlot(payload);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.unrecovered, true);
+  assert.deepEqual(calls, ['apply-slot']);
+
+  const restored = await runtime.restoreId(1, runtime.mockEntries[1].hex);
+  assert.equal(restored.ok, true);
+  const retried = await runtime.applySlot(payload);
+  assert.equal(retried.ok, true);
+  assert.deepEqual(calls, ['apply-slot', 'restore-id', 'apply-slot']);
+});

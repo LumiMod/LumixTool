@@ -30,7 +30,8 @@ export function useDevice(api) {
       }
     } catch (error) {
       const supported = ['win32', 'darwin'].includes(current.current.env?.platform) || current.current.env?.mock;
-      patch({ driver: { supported, ok: false, error: error.message || String(error) } });
+      const driverRequired = current.current.env?.platform !== 'darwin';
+      patch({ driver: { supported, driverRequired, ok: false, error: error.message || String(error) } });
     }
   }, [api, patch]);
 

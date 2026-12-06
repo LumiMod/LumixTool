@@ -129,17 +129,18 @@ test('SD picker suggests only a unique camera drive and verifies the selected co
 
 test('macOS SD picker suggests a unique camera volume under /Volumes and ignores ambiguous/root volumes', async () => {
   let volumes = ['Macintosh HD', 'LUMIX'];
+  const vol = (...parts) => path.join('/Volumes', ...parts);
   const sd = {
     picked: { canceled: true },
     io: {
       ...fs.promises,
       readdir: async dir => (dir === '/Volumes' ? volumes : []),
-      realpath: async p => (p === '/Volumes/Macintosh HD' ? '/' : p),
+      realpath: async p => (p === vol('Macintosh HD') ? '/' : p),
       stat: async p => {
-        if (p === '/Volumes/LUMIX' || p === '/Volumes/CARD_A' || p === '/Volumes/CARD_B' || p === '/Volumes/CARD_A/DCIM') {
+        if (p === vol('LUMIX') || p === vol('CARD_A') || p === vol('CARD_B') || p === vol('CARD_A', 'DCIM')) {
           return { isDirectory: () => true, isFile: () => false };
         }
-        if (p === '/Volumes/CARD_B/S5_DK.BIN') {
+        if (p === vol('CARD_B', 'S5_DK.BIN')) {
           return { isDirectory: () => false, isFile: () => true };
         }
         throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });

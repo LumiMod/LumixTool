@@ -179,6 +179,48 @@ class SlotTests(unittest.TestCase):
             struct.pack_into('<I', expected, 0x14, 4)  # +0x14 is PCM bytes: 2 samples
             self.assertEqual(self.svc.get(focus.entry_addr(index), 32), expected)
 
+    def test_retarget_interruption_rolls_back_or_reports_unrecovered(self):
+        original = stock_entry(1, 0x06AA3180, 14464)
+        self.svc.put(focus.entry_addr(1), original)
+        size_addr = focus.entry_addr(1) + 0x14
+        orig_exchange_write = self.svc.exchange_write
+        failed_once = {'done': False}
+
+        def fail_on_size_once(frame):
+            addr, _ = frame
+            if addr == size_addr and not failed_once['done']:
+                failed_once['done'] = True
+                raise RuntimeError('USB timeout during length write')
+            return orig_exchange_write(frame)
+
+        self.svc.exchange_write = fail_on_size_once
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            focus.cmd_apply(self.pcm, 2, 1, 0x8F000000)
+        res = json.loads(output.getvalue().splitlines()[-1])
+        self.assertFalse(res['ok'])
+        self.assertTrue(res['recovered'])
+        self.assertFalse(res['unrecovered'])
+        self.assertEqual(self.svc.get(focus.entry_addr(1), 32), original)
+
+        # Now fail both the size write and rollback writes to verify unrecovered reporting.
+        in_retarget = {'failed': False}
+
+        def fail_permanently_on_size(frame):
+            addr, _ = frame
+            if addr == size_addr:
+                in_retarget['failed'] = True
+            if in_retarget['failed']:
+                raise RuntimeError('USB disconnected')
+            return orig_exchange_write(frame)
+
+        self.svc.exchange_write = fail_permanently_on_size
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            focus.cmd_apply(self.pcm, 2, 1, 0x8F000400)
+        res2 = json.loads(output.getvalue().splitlines()[-1])
+        self.assertFalse(res2['ok'])
+        self.assertFalse(res2['recovered'])
+        self.assertTrue(res2['unrecovered'])
+
     def test_read_failure_and_invalid_pcm_never_write(self):
         with self.assertRaises(RuntimeError):
             focus.write_pcm(self.svc, self.pcm, 3, 2, 0x8F000000)

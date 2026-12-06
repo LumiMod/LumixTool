@@ -600,71 +600,90 @@ elif sys.platform == "darwin":
                 failures.append(str(exc))
                 return False
 
-            cfg = ctypes.c_uint8(0)
-            if dev_vt.GetConfiguration(dev_ptr, ctypes.byref(cfg)) == _kIOReturnSuccess and cfg.value == 0:
-                if dev_vt.USBDeviceOpen(dev_ptr) == _kIOReturnSuccess:
-                    try:
-                        dev_vt.SetConfiguration(dev_ptr, 1)
-                    finally:
-                        dev_vt.USBDeviceClose(dev_ptr)
-
-            req = IOUSBFindInterfaceRequest(
-                _kIOUSBFindInterfaceDontCare,
-                _kIOUSBFindInterfaceDontCare,
-                _kIOUSBFindInterfaceDontCare,
-                _kIOUSBFindInterfaceDontCare,
-            )
-            if_iter = ctypes.c_uint32(0)
-            kr = dev_vt.CreateInterfaceIterator(dev_ptr, ctypes.byref(req), ctypes.byref(if_iter))
-            if kr != _kIOReturnSuccess or not if_iter.value:
-                failures.append(_iokit_err("CreateInterfaceIterator failed", kr))
+            # Apple's IOUSBDeviceInterface182::DeviceRequestTO requires the device
+            # to be opened via USBDeviceOpen before control transfers are issued.
+            kr = dev_vt.USBDeviceOpen(dev_ptr)
+            if kr != _kIOReturnSuccess:
+                hint = " (exclusive access: close Image Capture / Photos / LUMIX Tether)" if kr == _kIOReturnExclusiveAccess else ""
+                failures.append(_iokit_err("USBDeviceOpen failed%s" % hint, kr))
                 dev_vt.Release(dev_ptr)
                 return False
 
-            candidates = []
+            def _cleanup_dev():
+                try:
+                    dev_vt.USBDeviceClose(dev_ptr)
+                except Exception:
+                    pass
+                try:
+                    dev_vt.Release(dev_ptr)
+                except Exception:
+                    pass
+
             try:
-                while True:
-                    if_svc = self._iokit.IOIteratorNext(if_iter.value)
-                    if not if_svc:
-                        break
-                    try:
-                        if_ptr, if_vt = _query_usb_interface(
-                            self._iokit, self._cf, if_svc,
-                            _UUID_INTERFACE_USER_CLIENT, _UUID_USB_INTERFACE_182, IOUSBInterfaceVTable182,
-                        )
-                        if_num = ctypes.c_uint8(0xFF)
-                        if_vt.GetInterfaceNumber(if_ptr, ctypes.byref(if_num))
-                        candidates.append((if_num.value, if_ptr, if_vt))
-                    except Exception as exc:
-                        failures.append(str(exc))
-                    finally:
-                        self._iokit.IOObjectRelease(if_svc)
-            finally:
-                self._iokit.IOObjectRelease(if_iter.value)
+                cfg = ctypes.c_uint8(0)
+                if dev_vt.GetConfiguration(dev_ptr, ctypes.byref(cfg)) == _kIOReturnSuccess and cfg.value == 0:
+                    dev_vt.SetConfiguration(dev_ptr, 1)
 
-            candidates.sort(key=lambda item: item[0])
-            opened = None
-            for idx, (if_num, if_ptr, if_vt) in enumerate(candidates):
-                kr = if_vt.USBInterfaceOpen(if_ptr)
-                if kr != _kIOReturnSuccess:
-                    hint = " (exclusive access: close Image Capture / Photos / LUMIX Tether)" if kr == _kIOReturnExclusiveAccess else ""
-                    failures.append(_iokit_err("USBInterfaceOpen(if=%d) failed%s" % (if_num, hint), kr))
-                    if_vt.Release(if_ptr)
-                    continue
-                pipe_out, pipe_in = _select_bulk_pipes(if_ptr, if_vt)
-                if pipe_out is None or pipe_in is None:
-                    failures.append("interface %d has no bulk IN/OUT endpoints" % if_num)
-                    if_vt.USBInterfaceClose(if_ptr)
-                    if_vt.Release(if_ptr)
-                    continue
-                opened = (if_num, if_ptr, if_vt, pipe_out, pipe_in)
-                for _, rem_ptr, rem_vt in candidates[idx + 1:]:
-                    rem_vt.Release(rem_ptr)
-                break
+                req = IOUSBFindInterfaceRequest(
+                    _kIOUSBFindInterfaceDontCare,
+                    _kIOUSBFindInterfaceDontCare,
+                    _kIOUSBFindInterfaceDontCare,
+                    _kIOUSBFindInterfaceDontCare,
+                )
+                if_iter = ctypes.c_uint32(0)
+                kr = dev_vt.CreateInterfaceIterator(dev_ptr, ctypes.byref(req), ctypes.byref(if_iter))
+                if kr != _kIOReturnSuccess or not if_iter.value:
+                    failures.append(_iokit_err("CreateInterfaceIterator failed", kr))
+                    _cleanup_dev()
+                    return False
 
-            if not opened:
-                dev_vt.Release(dev_ptr)
-                return False
+                candidates = []
+                try:
+                    while True:
+                        if_svc = self._iokit.IOIteratorNext(if_iter.value)
+                        if not if_svc:
+                            break
+                        try:
+                            if_ptr, if_vt = _query_usb_interface(
+                                self._iokit, self._cf, if_svc,
+                                _UUID_INTERFACE_USER_CLIENT, _UUID_USB_INTERFACE_182, IOUSBInterfaceVTable182,
+                            )
+                            if_num = ctypes.c_uint8(0xFF)
+                            if_vt.GetInterfaceNumber(if_ptr, ctypes.byref(if_num))
+                            candidates.append((if_num.value, if_ptr, if_vt))
+                        except Exception as exc:
+                            failures.append(str(exc))
+                        finally:
+                            self._iokit.IOObjectRelease(if_svc)
+                finally:
+                    self._iokit.IOObjectRelease(if_iter.value)
+
+                candidates.sort(key=lambda item: item[0])
+                opened = None
+                for idx, (if_num, if_ptr, if_vt) in enumerate(candidates):
+                    kr = if_vt.USBInterfaceOpen(if_ptr)
+                    if kr != _kIOReturnSuccess:
+                        hint = " (exclusive access: close Image Capture / Photos / LUMIX Tether)" if kr == _kIOReturnExclusiveAccess else ""
+                        failures.append(_iokit_err("USBInterfaceOpen(if=%d) failed%s" % (if_num, hint), kr))
+                        if_vt.Release(if_ptr)
+                        continue
+                    pipe_out, pipe_in = _select_bulk_pipes(if_ptr, if_vt)
+                    if pipe_out is None or pipe_in is None:
+                        failures.append("interface %d has no bulk IN/OUT endpoints" % if_num)
+                        if_vt.USBInterfaceClose(if_ptr)
+                        if_vt.Release(if_ptr)
+                        continue
+                    opened = (if_num, if_ptr, if_vt, pipe_out, pipe_in)
+                    for _, rem_ptr, rem_vt in candidates[idx + 1:]:
+                        rem_vt.Release(rem_ptr)
+                    break
+
+                if not opened:
+                    _cleanup_dev()
+                    return False
+            except Exception:
+                _cleanup_dev()
+                raise
 
             if_num, if_ptr, if_vt, pipe_out, pipe_in = opened
             self.dev = dev_ptr
@@ -696,6 +715,10 @@ elif sys.platform == "darwin":
                 except Exception:
                     pass
             if dev and dev_vt:
+                try:
+                    dev_vt.USBDeviceClose(dev)
+                except Exception:
+                    pass
                 try:
                     dev_vt.Release(dev)
                 except Exception:
@@ -907,6 +930,10 @@ def cmd_dump(svc, start, end, out):
 
 def build_0x9c(addr, value):
     """Absolute 2-byte RAM write (GX9-measured opcode 0x9C)."""
+    if addr % 2 or addr < 0 or addr > 0xFFFFFFFF:
+        raise ValueError("0x9C address must be 2-byte aligned and inside u32")
+    if value < 0 or value > 0xFFFF:
+        raise ValueError("0x9C value must be inside u16")
     f = bytearray(16)
     f[0] = REQUEST_KIND
     f[1] = 0x00
@@ -921,18 +948,17 @@ def build_0x9c(addr, value):
 
 
 def cmd_write16(svc, addr, value):
-    ack = svc.exchange_write(build_0x9c(addr, value))
-    print("write 0x%08X <- 0x%04X  ack=%s" % (addr, value, ack.hex()))
-    rb = svc.exchange(build_0x9b(addr))
-    got = struct.unpack_from("<H", rb, 4)[0] if len(rb) >= 6 and rb[3] == 0x36 else None
-    print("readback 0x%08X = %s  %s" % (addr, ("0x%04X" % got) if got is not None else rb.hex(),
-                                        "OK" if got == value else "MISMATCH"))
+    raise SystemExit(
+        "REFUSED: unguarded CLI write command 'write16' is disabled in app/python/s5svc.py; "
+        "use s5focus.py with firmware verification"
+    )
 
 
 def cmd_dim(svc, addr, values):
-    for i, v in enumerate(values):
-        a = addr + 2 * i
-        svc.exchange_write(build_0x9c(a, v))
+    raise SystemExit(
+        "REFUSED: unguarded CLI write command 'dim' is disabled in app/python/s5svc.py; "
+        "use s5focus.py with firmware verification"
+    )
 
 
 def read_mem(svc, addr, length):
@@ -984,19 +1010,10 @@ def cmd_ospng(svc, out, base, height):
 
 
 def cmd_osfill(svc, x, y, w, h, abgr):
-    a = (abgr >> 24) & 0xFF
-    b = (abgr >> 16) & 0xFF
-    g = (abgr >> 8) & 0xFF
-    r = abgr & 0xFF
-    n = 0
-    for yy in range(y, y + h):
-        row = OSD_PLANE_A + yy * OSD_STRIDE
-        for xx in range(x, x + w):
-            addr = row + xx * 4
-            svc.exchange_write(build_0x9c(addr, a | (b << 8)))
-            svc.exchange_write(build_0x9c(addr + 2, g | (r << 8)))
-            n += 1
-    print("filled %d px at (%d,%d) %dx%d argb=0x%08X" % (n, x, y, w, h, abgr))
+    raise SystemExit(
+        "REFUSED: unguarded CLI write command 'osfill' is disabled in app/python/s5svc.py; "
+        "use s5focus.py with firmware verification"
+    )
 
 
 def selftest():
@@ -1021,6 +1038,11 @@ def main(argv):
     if cmd == "selftest":
         selftest()
         return
+    if cmd in ("write16", "osfill"):
+        raise SystemExit(
+            "REFUSED: unguarded CLI write command '%s' is disabled in app/python/s5svc.py; "
+            "use s5focus.py with firmware verification" % cmd
+        )
     settle = SETTLE_S
     if "--settle" in argv:
         i = argv.index("--settle")

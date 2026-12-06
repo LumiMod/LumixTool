@@ -127,6 +127,7 @@ class Runtime {
       }
     }
     this.batchContext = null;
+    this.inconsistentSlots = new Set();
     // Never overwrite the new config, even if the legacy file is newer.
     if (!fs.existsSync(configPath) && fs.existsSync(legacyConfigPath)) {
       fs.mkdirSync(path.dirname(configPath), { recursive: true });
@@ -1062,12 +1063,22 @@ class Runtime {
       return result.ok ? { ok: true } : result;
     }
     if (!this.supportsLiveUsb()) return { ok: false, error: '实机恢复仅支持 Windows 或 macOS 环境。' };
-    return this.run(['restore']);
+    const result = await this.run(['restore']);
+    if (result && result.ok) this.inconsistentSlots.delete(1);
+    return result;
   }
 
   async applySlot(payload) {
     const pcm = pcmBuffer(payload);
     if (!validIndex(payload.index)) throw new Error('音效编号必须为 0–27。');
+    if (this.inconsistentSlots.has(payload.index)) {
+      return {
+        ok: false,
+        index: payload.index,
+        unrecovered: true,
+        error: `音效槽位 #${payload.index} 上次写入中断且未能自动恢复，已阻止继续写入；请先恢复原厂音效（或拔电池重连）并重新读取后再试。`,
+      };
+    }
     const addr = payload.regionAddr;
     const spanLength = 16 + pcm.length + TAIL_BYTES;
     if (!Number.isInteger(addr) || addr % BLOCK || addr < START || addr + spanLength > END) throw new Error('写入地址必须按 1 KiB 对齐，且完整位于 RAM 暂存区。');
@@ -1114,7 +1125,9 @@ class Runtime {
     const filename = path.join(directory, 'audio.pcm');
     try {
       fs.writeFileSync(filename, pcm);
-      return await this.run(['apply-slot', String(payload.index), filename, String(payload.samples), hexAddress(addr)]);
+      const result = await this.run(['apply-slot', String(payload.index), filename, String(payload.samples), hexAddress(addr)]);
+      if (result && result.unrecovered) this.inconsistentSlots.add(payload.index);
+      return result;
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   }
 
@@ -1129,10 +1142,13 @@ class Runtime {
       this.mockEntries[index] = { ...this.mockEntries[index], hex,
         addr: `0x${raw.readUInt32LE(4).toString(16).padStart(8, '0').toUpperCase()}`, size: raw.readUInt32LE(0x14) };
       this.mockState.custom = this.mockEntries.some(entry => isScratch(entry.addr));
+      this.inconsistentSlots.delete(index);
       return { ok: true, index, entry: hex };
     }
     if (!this.supportsLiveUsb()) return { ok: false, error: '实机恢复仅支持 Windows 或 macOS 环境。' };
-    return this.run(['restore-id', String(index), hex]);
+    const result = await this.run(['restore-id', String(index), hex]);
+    if (result && result.ok) this.inconsistentSlots.delete(index);
+    return result;
   }
 
   // The IPC caller holds its device lock for this entire loop, including the

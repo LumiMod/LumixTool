@@ -99,7 +99,7 @@ LumixTool 是面向 Panasonic LUMIX 相机的本地离线工具箱。Windows、m
 > macOS 版通过系统原生 **IOKit USB** 直接与服务模式相机（`04DA:2370`）通信，**无需安装额外驱动**（不依赖 WinUSB/Zadig）。实机 USB 通信链路尚待在 DC-S5 真机上完整验证，建议先使用只读功能或模拟模式。
 
 - macOS 12+（Apple Silicon `arm64` / Intel `x64`）；发行包内置独立 Python 3.13 运行环境。
-1. 打开打包好的 `LumixTool.app`（`LumixTool-<版本>-mac-<arch>.dmg` 或 `.zip`），若系统提示“无法验证开发者”，请在**系统设置 → 隐私与安全性**中允许打开。
+1. 打开打包好的 `LumixTool.app`（`LumixTool-<版本>-mac-<arch>.dmg` 或 `.zip`），若系统提示“无法验证开发者”，请在**系统设置 → 隐私与安全性**（macOS 12 为**系统偏好设置 → 安全性与隐私 → 通用**）中允许打开。
 2. **进入服务模式**：相机关机，同时按住机背的回放键（▶）和 `AF-ON` 键不放再开机，用支持传输数据的 USB 线连接 Mac（`04DA:2370`）。
 3. 若提示 USB 独占访问错误，请先关闭系统「图像捕捉（Image Capture）」、「照片（Photos）」或 LUMIX Tether 等占用相机的程序后再重试。
 4. **写入与热重启**：操作步骤与 Windows 版一致；写入完成后请用**电源键**关机再开机（不要拔电池）。

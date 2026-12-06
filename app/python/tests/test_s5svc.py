@@ -56,6 +56,31 @@ class ProtocolTests(unittest.TestCase):
             svc.exchange(bytes(bad_op))
         self.assertIn("0x70", str(ctx.exception))
 
+    def test_build_0x9c_validates_alignment_and_diagnostic_cli_writes_refused(self):
+        with self.assertRaises(ValueError):
+            s5svc.build_0x9c(0x8F000001, 0x1234)
+        with self.assertRaises(ValueError):
+            s5svc.build_0x9c(-2, 0x1234)
+        with self.assertRaises(ValueError):
+            s5svc.build_0x9c(0x100000000, 0x1234)
+        with self.assertRaises(ValueError):
+            s5svc.build_0x9c(0x8F000000, 0x10000)
+
+        for argv in (
+            ["s5svc.py", "write16", "0x8F000000", "0x1234"],
+            ["s5svc.py", "osfill", "0", "0", "1", "1", "0xFFFFFFFF"],
+        ):
+            with self.assertRaises(SystemExit) as ctx:
+                s5svc.main(argv)
+            self.assertIn("REFUSED", str(ctx.exception))
+
+        with self.assertRaises(SystemExit):
+            s5svc.cmd_write16(None, 0x8F000000, 0x1234)
+        with self.assertRaises(SystemExit):
+            s5svc.cmd_osfill(None, 0, 0, 1, 1, 0xFFFFFFFF)
+        with self.assertRaises(SystemExit):
+            s5svc.cmd_dim(None, 0x8F000000, [0x1234])
+
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS IOKit tests")
 class DarwinIokitTests(unittest.TestCase):
@@ -85,6 +110,13 @@ class DarwinIokitTests(unittest.TestCase):
         released_coms = []
 
         class FakeDevVt:
+            def USBDeviceOpen(self, ptr):
+                return 0
+
+            def USBDeviceClose(self, ptr):
+                released_coms.append(("dev_close", ptr))
+                return 0
+
             def GetConfiguration(self, ptr, out):
                 out._obj.value = 1
                 return 0
@@ -136,24 +168,32 @@ class DarwinIokitTests(unittest.TestCase):
         self.assertIn(11, released_services)
         self.assertIn(99, released_services)
         self.assertIn(101, released_services)
+        self.assertIn(("dev_close", 1010), released_coms)
+        self.assertIn(("dev_close", 1011), released_coms)
 
     def test_open_exchange_and_idempotent_close(self):
         calls = []
 
         class FakeDevVt:
+            def __init__(self):
+                self.is_open = False
+
             def GetConfiguration(self, ptr, out):
                 out._obj.value = 0
                 return 0
 
             def USBDeviceOpen(self, ptr):
+                self.is_open = True
                 calls.append(("dev_open", ptr))
                 return 0
 
             def SetConfiguration(self, ptr, cfg):
+                assert self.is_open, "SetConfiguration requires open device"
                 calls.append(("set_cfg", cfg))
                 return 0
 
             def USBDeviceClose(self, ptr):
+                self.is_open = False
                 calls.append(("dev_close", ptr))
                 return 0
 
@@ -162,6 +202,8 @@ class DarwinIokitTests(unittest.TestCase):
                 return 0
 
             def DeviceRequestTO(self, ptr, req_ref):
+                if not self.is_open:
+                    return 0xE00002CD  # kIOReturnNotOpen
                 req = req_ref._obj
                 calls.append(("ctrl", req.bmRequestType, req.bRequest, req.wIndex))
                 return 0
@@ -236,21 +278,27 @@ class DarwinIokitTests(unittest.TestCase):
                 return 9001, FakeIfVt(1, has_bulk=False)
             return 9002, FakeIfVt(0, has_bulk=True)
 
+        req_frame = s5svc.build_0x38(0x3F80)
         with patch.object(s5svc, "_load_darwin_frameworks", return_value=(object(), fake_iokit)), \
              patch.object(s5svc, "_find_matching_devices", return_value=[100, 101]), \
              patch.object(s5svc, "_query_usb_interface", side_effect=fake_query), \
              contextlib.redirect_stdout(io.StringIO()):
             svc = s5svc.Service(settle=0)
             self.assertEqual((svc.ep_out, svc.ep_in), (1, 2))
-            reply = svc.exchange(s5svc.build_0x38(0x3F80))
+            reply = svc.exchange(req_frame)
             self.assertEqual(reply[4:6], b"\x30\x32")
             svc.close()
             svc.close()
 
+        self.assertIn(("dev_open", 9000), calls)
         self.assertIn(("set_cfg", 1), calls)
-        self.assertIn(("ctrl", 0x40, 0x00, 0), calls)
-        self.assertIn(("ctrl", 0x40, 0x00, 1), calls)
+        ctrl0_idx = calls.index(("ctrl", 0x40, 0x00, 0))
+        write_idx = calls.index(("write", 1, req_frame))
+        ctrl1_idx = calls.index(("ctrl", 0x40, 0x00, 1))
+        self.assertLess(ctrl0_idx, write_idx)
+        self.assertLess(write_idx, ctrl1_idx)
         self.assertEqual(calls.count(("if_close", 9002)), 1)
+        self.assertEqual(calls.count(("dev_close", 9000)), 1)
         self.assertEqual(calls.count(("dev_release", 9000)), 1)
         self.assertIn(100, released)
         self.assertIn(101, released)
