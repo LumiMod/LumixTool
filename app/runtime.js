@@ -18,6 +18,35 @@ const validIndex = index => Number.isInteger(index) && index >= 0 && index < 28;
 const validHex = hex => typeof hex === 'string' && /^[0-9a-f]{64}$/i.test(hex);
 const DRAM_START = 0x80000000;
 const DRAM_END = 0xA0000000;
+const LIVE_PLATFORMS = new Set(['win32', 'darwin']);
+const DARWIN_PYTHON_PATHS = [
+  '/opt/homebrew/bin/python3',
+  '/usr/local/bin/python3',
+  '/Library/Frameworks/Python.framework/Versions/Current/bin/python3',
+  '/Library/Developer/CommandLineTools/usr/bin/python3',
+  '/Applications/Xcode.app/Contents/Developer/usr/bin/python3',
+];
+
+function resolveDarwinPythonCandidates() {
+  const found = DARWIN_PYTHON_PATHS.filter(candidate => {
+    try { return fs.existsSync(candidate); } catch { return false; }
+  });
+  for (const dir of String(process.env.PATH || '').split(':')) {
+    if (!dir || dir === '/usr/bin') continue;
+    const candidate = path.join(dir, 'python3');
+    try {
+      if (fs.existsSync(candidate)) found.push(candidate);
+    } catch {}
+  }
+  const hasRealSystemPython = [
+    '/Library/Developer/CommandLineTools/usr/bin/python3',
+    '/Applications/Xcode.app/Contents/Developer/usr/bin/python3',
+  ].some(candidate => {
+    try { return fs.existsSync(candidate); } catch { return false; }
+  });
+  if (hasRealSystemPython) found.push('/usr/bin/python3');
+  return found;
+}
 const MAX_DUMP_BYTES = 64 * 1024 * 1024;
 const CALIBRATION_START = 0x862A0000;
 const CALIBRATION_LENGTH = 0x80000;
@@ -132,12 +161,16 @@ class Runtime {
       overallTotal: batch.count * progress.total } : progress);
   }
 
+  supportsLiveUsb() {
+    return LIVE_PLATFORMS.has(this.platform);
+  }
+
   async dump() {
     if (this.mock) {
       if (!['connected', 'region-not-free', 'unverified'].includes(this.mockState.scenario)) return { ok: false, error: '模拟设备未就绪。' };
       return { ok: true, entries: this.mockEntries.map(entry => ({ ...entry })) };
     }
-    if (this.platform !== 'win32') return { ok: false, error: '实机读取需要 Windows WinUSB 环境。' };
+    if (!this.supportsLiveUsb()) return { ok: false, error: '实机读取仅支持 Windows 或 macOS 环境。' };
     return this.run(['dump']);
   }
 
@@ -287,7 +320,7 @@ class Runtime {
         }
         return res;
       }
-      if (this.platform !== 'win32') return { ok: false, error: '实机读取需要 Windows WinUSB 环境。' };
+      if (!this.supportsLiveUsb()) return { ok: false, error: '实机读取仅支持 Windows 或 macOS 环境。' };
       const res = await this.run([
         'dump-mem',
         hexAddress(start),
@@ -416,7 +449,7 @@ class Runtime {
         };
       } finally { this.progressPhase = null; }
     }
-    if (this.platform !== 'win32') return { ok: false, error: '实机解锁需要 Windows WinUSB 环境。' };
+    if (!this.supportsLiveUsb()) return { ok: false, error: '实机解锁仅支持 Windows 或 macOS 环境。' };
     this.progressPhase = enable ? 'unlock' : 'lock';
     try { return await this.run(['set-unlock', enable ? '1' : '0', wantCinema ? '1' : '0']); }
     finally { this.progressPhase = null; }
@@ -467,7 +500,7 @@ class Runtime {
         };
       } finally { this.progressPhase = null; }
     }
-    if (this.platform !== 'win32') return { ok: false, error: '实机写入需要 Windows WinUSB 环境。' };
+    if (!this.supportsLiveUsb()) return { ok: false, error: '实机写入仅支持 Windows 或 macOS 环境。' };
     this.progressPhase = enable ? 'luminol-ram-enable' : 'luminol-ram-disable';
     try { return await this.run(['set-luminol-ram', enable ? '1' : '0']); }
     finally { this.progressPhase = null; }
@@ -514,7 +547,7 @@ class Runtime {
         return { ok: true, staged: true, action, profile: normProfile, cinemaMode: wantCinema, pb2StateBefore: this.mockState.pb2State };
       } finally { this.progressPhase = null; }
     }
-    if (this.platform !== 'win32') return { ok: false, error: '实机写入需要 Windows WinUSB 环境。' };
+    if (!this.supportsLiveUsb()) return { ok: false, error: '实机写入仅支持 Windows 或 macOS 环境。' };
     this.progressPhase = 'flash-stage';
     const cliArgs = wantLuminol
       ? ['flash-stage', action, '0', 'luminol']
@@ -584,7 +617,7 @@ class Runtime {
         };
       } finally { this.progressPhase = null; }
     }
-    if (this.platform !== 'win32') return { ok: false, error: '实机校验需要 Windows WinUSB 环境。' };
+    if (!this.supportsLiveUsb()) return { ok: false, error: '实机校验仅支持 Windows 或 macOS 环境。' };
     this.progressPhase = 'flash-verify';
     const cliArgs = wantLuminol
       ? ['flash-verify', action, '0', 'luminol']
@@ -608,7 +641,7 @@ class Runtime {
       this.mockState.flashTriggered = false;
       return hadStaged ? { ok: true, cancelled: true } : { ok: true, cancelled: false, alreadyClean: true };
     }
-    if (this.platform !== 'win32') return { ok: false, error: '实机操作需要 Windows WinUSB 环境。' };
+    if (!this.supportsLiveUsb()) return { ok: false, error: '实机操作仅支持 Windows 或 macOS 环境。' };
     this.progressPhase = 'flash-cancel';
     try { return await this.run(['flash-cancel']); }
     finally { this.progressPhase = null; }
@@ -637,7 +670,7 @@ class Runtime {
         return { ok: true, ...this.mockState.lut };
       } finally { this.progressPhase = null; }
     }
-    if (this.platform !== 'win32') return { ok: false, error: '实机写入需要 Windows WinUSB 环境。' };
+    if (!this.supportsLiveUsb()) return { ok: false, error: '实机写入仅支持 Windows 或 macOS 环境。' };
     this.progressPhase = enable ? 'lut-enable' : 'lut-restore';
     try {
       return await this.run(['set-lut', enable ? '1' : '0', mode, playbackFix ? '1' : '0']);
@@ -666,7 +699,7 @@ class Runtime {
         return { ok: true, slot, addr: hexAddress(0x862B6000 + slot * 0xC00), bytes: 2920 };
       } finally { this.progressPhase = null; }
     }
-    if (this.platform !== 'win32') return { ok: false, error: '实机写入需要 Windows WinUSB 环境。' };
+    if (!this.supportsLiveUsb()) return { ok: false, error: '实机写入仅支持 Windows 或 macOS 环境。' };
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lumixtool-lut-'));
     const filename = path.join(directory, 'slot.beef');
     this.progressPhase = 'lut-upload';
@@ -738,7 +771,7 @@ class Runtime {
         return { ok: true, updateBypass: this.mockUpdateBypassInfo(this.mockState.scenario, enable) };
       } finally { this.progressPhase = null; }
     }
-    if (this.platform !== 'win32') return { ok: false, error: '实机解锁需要 Windows WinUSB 环境。' };
+    if (!this.supportsLiveUsb()) return { ok: false, error: '实机解锁仅支持 Windows 或 macOS 环境。' };
     this.progressPhase = enable ? 'update-bypass' : 'update-restore';
     try { return await this.run(['set-update-bypass', enable ? '1' : '0']); }
     finally { this.progressPhase = null; }
@@ -865,10 +898,19 @@ class Runtime {
 
   async findPython() {
     if (this.python) return this.python;
-    const candidates = [...new Set([this.loadConfig().python, process.env.LUMIXTOOL_PYTHON, this.bundledPython,
+    const platformCandidates = this.platform === 'darwin'
+      ? resolveDarwinPythonCandidates()
+      : [
+          this.platform === 'win32' && 'C:\\Users\\28985\\.dsh\\dsh-runtimes\\dsh-next-primary-runtime\\dependencies\\python\\python.exe',
+          'python3', 'python', 'py',
+        ];
+    const candidates = [...new Set([
+      this.loadConfig().python,
+      process.env.LUMIXTOOL_PYTHON,
+      this.bundledPython,
       process.env.S5_PYTHON,
-      this.platform === 'win32' && 'C:\\Users\\28985\\.dsh\\dsh-runtimes\\dsh-next-primary-runtime\\dependencies\\python\\python.exe',
-      'python3', 'python', 'py'].filter(Boolean))];
+      ...platformCandidates,
+    ].filter(Boolean))];
     for (const candidate of candidates) {
       if (await this.testPython(candidate)) return (this.python = candidate);
     }
@@ -974,8 +1016,7 @@ class Runtime {
       return { connected: true, model: 'DC-S5', body_version: '0x0290', custom, verified: true, table_problem: null, unlock: unlockInfo, lut: lutInfo, updateBypass: updateBypassInfo };
     }
     if (!await this.findPython()) return { connected: false, pythonMissing: true, error: '未找到 Python 3，请在设置中指定路径。' };
-    // The existing backend imports winreg/WinUSB. Do not run it on macOS/Linux.
-    if (this.platform !== 'win32') return { connected: false, platformNote: '当前实机连接使用 Windows WinUSB；macOS 开发请启用模拟模式。' };
+    if (!this.supportsLiveUsb()) return { connected: false, platformNote: '当前实机连接支持 Windows (WinUSB) 与 macOS (IOKit)；其他平台请启用模拟模式。' };
     return this.run(['status']);
   }
 
@@ -1020,7 +1061,7 @@ class Runtime {
       const result = await this.restoreId(1, mockTable[1].hex);
       return result.ok ? { ok: true } : result;
     }
-    if (this.platform !== 'win32') return { ok: false, error: '实机恢复需要 Windows WinUSB 环境。' };
+    if (!this.supportsLiveUsb()) return { ok: false, error: '实机恢复仅支持 Windows 或 macOS 环境。' };
     return this.run(['restore']);
   }
 
@@ -1068,7 +1109,7 @@ class Runtime {
       this.mockState.custom = true;
       return { ok: true, index: payload.index, entry: raw.toString('hex') };
     }
-    if (this.platform !== 'win32') return { ok: false, error: '实机写入需要 Windows WinUSB 环境。' };
+    if (!this.supportsLiveUsb()) return { ok: false, error: '实机写入仅支持 Windows 或 macOS 环境。' };
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lumixtool-'));
     const filename = path.join(directory, 'audio.pcm');
     try {
@@ -1090,7 +1131,7 @@ class Runtime {
       this.mockState.custom = this.mockEntries.some(entry => isScratch(entry.addr));
       return { ok: true, index, entry: hex };
     }
-    if (this.platform !== 'win32') return { ok: false, error: '实机恢复需要 Windows WinUSB 环境。' };
+    if (!this.supportsLiveUsb()) return { ok: false, error: '实机恢复仅支持 Windows 或 macOS 环境。' };
     return this.run(['restore-id', String(index), hex]);
   }
 

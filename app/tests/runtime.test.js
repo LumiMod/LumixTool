@@ -117,19 +117,33 @@ test('bad PCM sizes and sample counts are rejected before starting an operation'
   assert.equal(called, false);
 });
 
-test('non-Windows live mode is cleanly disconnected and cannot invoke WinUSB', async t => {
-  const { options } = fixture(t, { platform: 'darwin' });
+test('unsupported non-Windows/non-macOS live mode is cleanly disconnected', async t => {
+  const { options } = fixture(t, { platform: 'linux' });
   const runtime = new Runtime(options);
   runtime.findPython = async () => '/usr/bin/python3';
-  runtime.run = () => { throw new Error('must not run the Windows backend'); };
+  runtime.run = () => { throw new Error('must not run the backend'); };
   const status = await runtime.status();
   assert.equal(status.connected, false);
   assert.equal(status.error, undefined);
-  assert.match(status.platformNote, /Windows WinUSB/);
+  assert.match(status.platformNote, /Windows.*macOS/);
   assert.equal((await runtime.apply({ pcm: new ArrayBuffer(2), samples: 1 })).ok, false);
   assert.equal((await runtime.restore()).ok, false);
   runtime.findPython = async () => null;
   assert.equal((await runtime.status()).pythonMissing, true);
+});
+
+test('macOS live mode invokes Python IOKit backend once Python 3 is available', async t => {
+  const { options } = fixture(t, { platform: 'darwin' });
+  const runtime = new Runtime(options);
+  const calls = [];
+  runtime.findPython = async () => '/opt/homebrew/bin/python3';
+  runtime.run = async args => {
+    calls.push(args);
+    return { connected: false, error: 'no 04DA:2370 USB device found' };
+  };
+  const status = await runtime.status();
+  assert.equal(status.connected, false);
+  assert.deepEqual(calls, [['status']]);
 });
 
 test('mock controls cannot enable simulation in a live runtime', t => {

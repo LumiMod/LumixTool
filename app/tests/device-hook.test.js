@@ -135,3 +135,22 @@ test('UAC cancellation and IPC rejection remain visible and leave driver actions
   assert.equal(hook.state().driverResult.message, 'IPC disconnected');
   assert.equal(hook.state().checking, false);
 });
+
+test('macOS driver polling preserves connected camera when driverRequired is false and winusb is false', async t => {
+  let driver = { supported: true, driverRequired: false, present: true, ok: true, winusb: false, guidRegistered: null, problemCode: 0 };
+  const camera = { connected: true, soundTable: { ok: true }, memoryMap: { ok: true } };
+  const hook = mount({
+    env: async () => ({ platform: 'darwin', python: '/opt/homebrew/bin/python3' }),
+    driverStatus: async () => driver,
+    status: async () => camera,
+    onProgress: () => () => {},
+  });
+  t.after(hook.unmount);
+  await settleUntil(() => !hook.state().checking);
+  await hook.actions.refreshDriver();
+  assert.equal(hook.state().device, camera);
+
+  driver = { supported: true, driverRequired: false, present: false, ok: false, winusb: false, guidRegistered: null, problemCode: null };
+  await hook.actions.refreshDriver();
+  assert.equal(hook.state().device.connected, false);
+});

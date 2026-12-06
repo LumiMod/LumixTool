@@ -10,8 +10,9 @@ Only read opcodes are implemented:
 
 The write opcode 0x9C is rejected by name and never built.
 
-Transport: WinUSB via ctypes (no Python packages required).
-Requires WinUSB bound to the 04DA:2370 interface (Zadig).
+Transports (pure Python ctypes, no external packages required):
+    Windows: WinUSB (requires WinUSB bound to 04DA:2370 via Zadig or LumixTool driver)
+    macOS:   IOKit USB (zero-driver user-space access to 04DA:2370)
 
 Usage:
     python tools/s5svc.py identify
@@ -20,11 +21,9 @@ Usage:
     python tools/s5svc.py selftest
 """
 import ctypes
-import ctypes.wintypes as wt
 import struct
 import sys
 import time
-import winreg
 
 VID = 0x04DA
 PID = 0x2370
@@ -42,179 +41,9 @@ BLOCK_DATA_LEN = 1024
 BLOCK_FRAME_LEN = 1030
 READ_OPCODES = frozenset({0x35, 0x38, 0x5C, 0x75, 0x9B})
 
-GENERIC_READ = 0x80000000
-GENERIC_WRITE = 0x40000000
-FILE_SHARE_READ = 1
-FILE_SHARE_WRITE = 2
-OPEN_EXISTING = 3
-FILE_FLAG_OVERLAPPED = 0x40000000
-INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
-GUID_USB_DEVICE = "{a5dcbf10-6530-11d2-901f-00c04fb951ed}"
-
-
-class WINUSB_SETUP_PACKET(ctypes.Structure):
-    _fields_ = [
-        ("RequestType", ctypes.c_ubyte),
-        ("Request", ctypes.c_ubyte),
-        ("Value", ctypes.c_ushort),
-        ("Index", ctypes.c_ushort),
-        ("Length", ctypes.c_ushort),
-    ]
-
-
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-winusb = ctypes.WinDLL("winusb", use_last_error=True)
-
-CreateFileW = kernel32.CreateFileW
-CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p,
-                        wt.DWORD, wt.DWORD, wt.HANDLE]
-CreateFileW.restype = wt.HANDLE
-
-CloseHandle = kernel32.CloseHandle
-CloseHandle.argtypes = [wt.HANDLE]
-CloseHandle.restype = wt.BOOL
-
-WinUsb_Initialize = winusb.WinUsb_Initialize
-WinUsb_Initialize.argtypes = [wt.HANDLE, ctypes.POINTER(ctypes.c_void_p)]
-WinUsb_Initialize.restype = wt.BOOL
-
-WinUsb_Free = winusb.WinUsb_Free
-WinUsb_Free.argtypes = [ctypes.c_void_p]
-WinUsb_Free.restype = wt.BOOL
-
-WinUsb_ControlTransfer = winusb.WinUsb_ControlTransfer
-WinUsb_ControlTransfer.argtypes = [ctypes.c_void_p, WINUSB_SETUP_PACKET,
-                                   ctypes.c_void_p, wt.ULONG,
-                                   ctypes.POINTER(wt.ULONG), ctypes.c_void_p]
-WinUsb_ControlTransfer.restype = wt.BOOL
-
-WinUsb_WritePipe = winusb.WinUsb_WritePipe
-WinUsb_WritePipe.argtypes = [ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_void_p,
-                             wt.ULONG, ctypes.POINTER(wt.ULONG), ctypes.c_void_p]
-WinUsb_WritePipe.restype = wt.BOOL
-
-WinUsb_ReadPipe = winusb.WinUsb_ReadPipe
-WinUsb_ReadPipe.argtypes = [ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_void_p,
-                            wt.ULONG, ctypes.POINTER(wt.ULONG), ctypes.c_void_p]
-WinUsb_ReadPipe.restype = wt.BOOL
-
-WinUsb_SetPipePolicy = winusb.WinUsb_SetPipePolicy
-WinUsb_SetPipePolicy.argtypes = [ctypes.c_void_p, ctypes.c_ubyte, wt.ULONG,
-                                 wt.ULONG, ctypes.c_void_p]
-WinUsb_SetPipePolicy.restype = wt.BOOL
-
-PIPE_TRANSFER_TIMEOUT = 0x03
-
-
-def err(msg):
-    return "%s (GetLastError=%d)" % (msg, ctypes.get_last_error())
-
-
-def _instance_paths(key_name):
-    """Yield interface paths for every registry instance of one hardware key.
-
-    Windows keeps one instance per USB port the camera was ever plugged into,
-    so the first entry may be a stale, disconnected one.
-    """
-    root = r"SYSTEM\CurrentControlSet\Enum\USB" + "\\" + key_name
-    try:
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, root) as k:
-            instances = []
-            n = 0
-            while True:
-                try:
-                    instances.append(winreg.EnumKey(k, n))
-                except OSError:
-                    break
-                n += 1
-    except OSError:
-        return
-    for inst in instances:
-        guid = GUID_USB_DEVICE
-        try:
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                                root + "\\" + inst + r"\Device Parameters") as k:
-                v, _ = winreg.QueryValueEx(k, "DeviceInterfaceGUIDs")
-                if v:
-                    guid = v[0]
-        except OSError:
-            pass
-        yield r"\\?\USB#%s#%s#%s" % (key_name, inst, guid)
-
-
-def find_device_paths():
-    """All candidate WinUSB interface paths (plain and composite MI_00)."""
-    base = "VID_%04X&PID_%04X" % (VID, PID)
-    paths = list(_instance_paths(base)) + list(_instance_paths(base + "&MI_00"))
-    if not paths:
-        raise SystemExit("no %04X:%04X instance in registry - camera never seen in service mode?" % (VID, PID))
-    return paths
-
-
-def find_device_path():
-    return find_device_paths()[0]
-
-
-class Service:
-    def __init__(self, settle=SETTLE_S):
-        self.settle = settle
-        self.file = None
-        failures = []
-        for path in find_device_paths():
-            handle = CreateFileW(path, GENERIC_READ | GENERIC_WRITE,
-                                 FILE_SHARE_READ | FILE_SHARE_WRITE, None,
-                                 OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None)
-            if handle and handle != INVALID_HANDLE_VALUE:
-                print("device path:", path)
-                self.file = handle
-                break
-            failures.append(err(path))
-        if not self.file:
-            raise SystemExit("CreateFile failed for every 04DA:2370 instance - camera unplugged, "
-                             "not in service mode, or WinUSB not bound: " + "; ".join(failures))
-        self.usb = ctypes.c_void_p()
-        if not WinUsb_Initialize(self.file, ctypes.byref(self.usb)):
-            raise SystemExit(err("WinUsb_Initialize failed - wrong driver on the interface?"))
-        for ep in (EP_OUT, EP_IN):
-            t = wt.ULONG(TIMEOUT_MS)
-            WinUsb_SetPipePolicy(self.usb, ep, PIPE_TRANSFER_TIMEOUT,
-                                 ctypes.sizeof(t), ctypes.byref(t))
-        print("interface opened")
-
-    def close(self):
-        try:
-            WinUsb_Free(self.usb)
-        except Exception:
-            pass
-        try:
-            CloseHandle(self.file)
-        except Exception:
-            pass
-
-    def ctrl(self, index):
-        setup = WINUSB_SETUP_PACKET(0x40, 0x00, 0, index, 0)
-        transferred = wt.ULONG(0)
-        if not WinUsb_ControlTransfer(self.usb, setup, None, 0,
-                                      ctypes.byref(transferred), None):
-            raise RuntimeError(err("control transfer (wIndex=%d) failed" % index))
-
-    def write(self, data):
-        buf = ctypes.create_string_buffer(bytes(data), len(data))
-        written = wt.ULONG(0)
-        if not WinUsb_WritePipe(self.usb, EP_OUT, buf, len(data),
-                                ctypes.byref(written), None):
-            raise RuntimeError(err("bulk OUT failed"))
-        if written.value != len(data):
-            raise RuntimeError("short bulk OUT %d/%d" % (written.value, len(data)))
-
-    def read(self, size):
-        buf = ctypes.create_string_buffer(size)
-        got = wt.ULONG(0)
-        if not WinUsb_ReadPipe(self.usb, EP_IN, buf, size,
-                               ctypes.byref(got), None):
-            raise RuntimeError(err("bulk IN failed"))
-        return buf.raw[:got.value]
+class _BaseService:
+    """Shared protocol exchange and write-guard logic across USB transports."""
 
     def exchange(self, frame, allow_write=False):
         if frame[3] == 0x9C:
@@ -237,6 +66,680 @@ class Service:
 
     def exchange_write(self, frame):
         return self.exchange(frame, allow_write=True)
+
+
+if sys.platform == "win32":
+    import ctypes.wintypes as wt
+    import winreg
+
+    GENERIC_READ = 0x80000000
+    GENERIC_WRITE = 0x40000000
+    FILE_SHARE_READ = 1
+    FILE_SHARE_WRITE = 2
+    OPEN_EXISTING = 3
+    FILE_FLAG_OVERLAPPED = 0x40000000
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+    GUID_USB_DEVICE = "{a5dcbf10-6530-11d2-901f-00c04fb951ed}"
+
+    class WINUSB_SETUP_PACKET(ctypes.Structure):
+        _fields_ = [
+            ("RequestType", ctypes.c_ubyte),
+            ("Request", ctypes.c_ubyte),
+            ("Value", ctypes.c_ushort),
+            ("Index", ctypes.c_ushort),
+            ("Length", ctypes.c_ushort),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    winusb = ctypes.WinDLL("winusb", use_last_error=True)
+
+    CreateFileW = kernel32.CreateFileW
+    CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p,
+                            wt.DWORD, wt.DWORD, wt.HANDLE]
+    CreateFileW.restype = wt.HANDLE
+
+    CloseHandle = kernel32.CloseHandle
+    CloseHandle.argtypes = [wt.HANDLE]
+    CloseHandle.restype = wt.BOOL
+
+    WinUsb_Initialize = winusb.WinUsb_Initialize
+    WinUsb_Initialize.argtypes = [wt.HANDLE, ctypes.POINTER(ctypes.c_void_p)]
+    WinUsb_Initialize.restype = wt.BOOL
+
+    WinUsb_Free = winusb.WinUsb_Free
+    WinUsb_Free.argtypes = [ctypes.c_void_p]
+    WinUsb_Free.restype = wt.BOOL
+
+    WinUsb_ControlTransfer = winusb.WinUsb_ControlTransfer
+    WinUsb_ControlTransfer.argtypes = [ctypes.c_void_p, WINUSB_SETUP_PACKET,
+                                       ctypes.c_void_p, wt.ULONG,
+                                       ctypes.POINTER(wt.ULONG), ctypes.c_void_p]
+    WinUsb_ControlTransfer.restype = wt.BOOL
+
+    WinUsb_WritePipe = winusb.WinUsb_WritePipe
+    WinUsb_WritePipe.argtypes = [ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_void_p,
+                                 wt.ULONG, ctypes.POINTER(wt.ULONG), ctypes.c_void_p]
+    WinUsb_WritePipe.restype = wt.BOOL
+
+    WinUsb_ReadPipe = winusb.WinUsb_ReadPipe
+    WinUsb_ReadPipe.argtypes = [ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_void_p,
+                                wt.ULONG, ctypes.POINTER(wt.ULONG), ctypes.c_void_p]
+    WinUsb_ReadPipe.restype = wt.BOOL
+
+    WinUsb_SetPipePolicy = winusb.WinUsb_SetPipePolicy
+    WinUsb_SetPipePolicy.argtypes = [ctypes.c_void_p, ctypes.c_ubyte, wt.ULONG,
+                                     wt.ULONG, ctypes.c_void_p]
+    WinUsb_SetPipePolicy.restype = wt.BOOL
+
+    PIPE_TRANSFER_TIMEOUT = 0x03
+
+    def err(msg):
+        return "%s (GetLastError=%d)" % (msg, ctypes.get_last_error())
+
+    def _instance_paths(key_name):
+        """Yield interface paths for every registry instance of one hardware key.
+
+        Windows keeps one instance per USB port the camera was ever plugged into,
+        so the first entry may be a stale, disconnected one.
+        """
+        root = r"SYSTEM\CurrentControlSet\Enum\USB" + "\\" + key_name
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, root) as k:
+                instances = []
+                n = 0
+                while True:
+                    try:
+                        instances.append(winreg.EnumKey(k, n))
+                    except OSError:
+                        break
+                    n += 1
+        except OSError:
+            return
+        for inst in instances:
+            guid = GUID_USB_DEVICE
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                    root + "\\" + inst + r"\Device Parameters") as k:
+                    v, _ = winreg.QueryValueEx(k, "DeviceInterfaceGUIDs")
+                    if v:
+                        guid = v[0]
+            except OSError:
+                pass
+            yield r"\\?\USB#%s#%s#%s" % (key_name, inst, guid)
+
+    def find_device_paths():
+        """All candidate WinUSB interface paths (plain and composite MI_00)."""
+        base = "VID_%04X&PID_%04X" % (VID, PID)
+        paths = list(_instance_paths(base)) + list(_instance_paths(base + "&MI_00"))
+        if not paths:
+            raise SystemExit("no %04X:%04X instance in registry - camera never seen in service mode?" % (VID, PID))
+        return paths
+
+    def find_device_path():
+        return find_device_paths()[0]
+
+    class Service(_BaseService):
+        def __init__(self, settle=SETTLE_S):
+            self.settle = settle
+            self.file = None
+            failures = []
+            for path in find_device_paths():
+                handle = CreateFileW(path, GENERIC_READ | GENERIC_WRITE,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE, None,
+                                     OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None)
+                if handle and handle != INVALID_HANDLE_VALUE:
+                    print("device path:", path)
+                    self.file = handle
+                    break
+                failures.append(err(path))
+            if not self.file:
+                raise SystemExit("CreateFile failed for every 04DA:2370 instance - camera unplugged, "
+                                 "not in service mode, or WinUSB not bound: " + "; ".join(failures))
+            self.usb = ctypes.c_void_p()
+            if not WinUsb_Initialize(self.file, ctypes.byref(self.usb)):
+                raise SystemExit(err("WinUsb_Initialize failed - wrong driver on the interface?"))
+            for ep in (EP_OUT, EP_IN):
+                t = wt.ULONG(TIMEOUT_MS)
+                WinUsb_SetPipePolicy(self.usb, ep, PIPE_TRANSFER_TIMEOUT,
+                                     ctypes.sizeof(t), ctypes.byref(t))
+            print("interface opened")
+
+        def close(self):
+            try:
+                WinUsb_Free(self.usb)
+            except Exception:
+                pass
+            try:
+                CloseHandle(self.file)
+            except Exception:
+                pass
+
+        def ctrl(self, index):
+            setup = WINUSB_SETUP_PACKET(0x40, 0x00, 0, index, 0)
+            transferred = wt.ULONG(0)
+            if not WinUsb_ControlTransfer(self.usb, setup, None, 0,
+                                          ctypes.byref(transferred), None):
+                raise RuntimeError(err("control transfer (wIndex=%d) failed" % index))
+
+        def write(self, data):
+            buf = ctypes.create_string_buffer(bytes(data), len(data))
+            written = wt.ULONG(0)
+            if not WinUsb_WritePipe(self.usb, EP_OUT, buf, len(data),
+                                    ctypes.byref(written), None):
+                raise RuntimeError(err("bulk OUT failed"))
+            if written.value != len(data):
+                raise RuntimeError("short bulk OUT %d/%d" % (written.value, len(data)))
+
+        def read(self, size):
+            buf = ctypes.create_string_buffer(size)
+            got = wt.ULONG(0)
+            if not WinUsb_ReadPipe(self.usb, EP_IN, buf, size,
+                                   ctypes.byref(got), None):
+                raise RuntimeError(err("bulk IN failed"))
+            return buf.raw[:got.value]
+
+elif sys.platform == "darwin":
+    _kCFStringEncodingUTF8 = 0x08000100
+    _kCFNumberSInt32Type = 3
+    _kIOReturnSuccess = 0
+    _kIOReturnExclusiveAccess = -536870203  # 0xE00002C5
+    _kUSBOut = 0
+    _kUSBIn = 1
+    _kUSBBulk = 2
+    _kIOUSBFindInterfaceDontCare = 0xFFFF
+
+    _UUID_DEVICE_USER_CLIENT = (0x9D, 0xC7, 0xB7, 0x80, 0x9E, 0xC0, 0x11, 0xD4,
+                                0xA5, 0x4F, 0x00, 0x0A, 0x27, 0x05, 0x28, 0x61)
+    _UUID_INTERFACE_USER_CLIENT = (0x2D, 0x97, 0x86, 0xC6, 0x9E, 0xF3, 0x11, 0xD4,
+                                   0xAD, 0x51, 0x00, 0x0A, 0x27, 0x05, 0x28, 0x61)
+    _UUID_IOCFPLUGIN = (0xC2, 0x44, 0xE8, 0x58, 0x10, 0x9C, 0x11, 0xD4,
+                        0x91, 0xD4, 0x00, 0x50, 0xE4, 0xC6, 0x42, 0x6F)
+    _UUID_USB_DEVICE_182 = (0x15, 0x2F, 0xC4, 0x96, 0x48, 0x91, 0x11, 0xD5,
+                            0x9D, 0x52, 0x00, 0x0A, 0x27, 0x80, 0x1E, 0x86)
+    _UUID_USB_INTERFACE_182 = (0x49, 0x23, 0xAC, 0x4C, 0x48, 0x96, 0x11, 0xD5,
+                               0x92, 0x08, 0x00, 0x0A, 0x27, 0x80, 0x1E, 0x86)
+
+    class CFUUIDBytes(ctypes.Structure):
+        _fields_ = [("byte%d" % i, ctypes.c_uint8) for i in range(16)]
+
+    class IOUSBDevRequestTO(ctypes.Structure):
+        _fields_ = [
+            ("bmRequestType", ctypes.c_uint8),
+            ("bRequest", ctypes.c_uint8),
+            ("wValue", ctypes.c_uint16),
+            ("wIndex", ctypes.c_uint16),
+            ("wLength", ctypes.c_uint16),
+            ("pData", ctypes.c_void_p),
+            ("wLenDone", ctypes.c_uint32),
+            ("noDataTimeout", ctypes.c_uint32),
+            ("completionTimeout", ctypes.c_uint32),
+        ]
+
+    class IOUSBFindInterfaceRequest(ctypes.Structure):
+        _fields_ = [
+            ("bInterfaceClass", ctypes.c_uint16),
+            ("bInterfaceSubClass", ctypes.c_uint16),
+            ("bInterfaceProtocol", ctypes.c_uint16),
+            ("bAlternateSetting", ctypes.c_uint16),
+        ]
+
+    _FN_QUERY_INTERFACE = ctypes.CFUNCTYPE(
+        ctypes.c_int32, ctypes.c_void_p, CFUUIDBytes, ctypes.POINTER(ctypes.c_void_p)
+    )
+    _FN_ADD_REF = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)
+    _FN_RELEASE = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)
+    _FN_NOARG_IORET = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p)
+    _FN_GET_U8 = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8))
+    _FN_SET_U8 = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint8)
+    _FN_CREATE_IF_ITER = ctypes.CFUNCTYPE(
+        ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(IOUSBFindInterfaceRequest),
+        ctypes.POINTER(ctypes.c_uint32)
+    )
+    _FN_DEV_REQ_TO = ctypes.CFUNCTYPE(
+        ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(IOUSBDevRequestTO)
+    )
+    _FN_GET_PIPE_PROPS = ctypes.CFUNCTYPE(
+        ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint8,
+        ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8),
+        ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint16),
+        ctypes.POINTER(ctypes.c_uint8)
+    )
+    _FN_READ_PIPE_TO = ctypes.CFUNCTYPE(
+        ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint8, ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32, ctypes.c_uint32
+    )
+    _FN_WRITE_PIPE_TO = ctypes.CFUNCTYPE(
+        ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint8, ctypes.c_void_p,
+        ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32
+    )
+
+    class IOCFPlugInVTable(ctypes.Structure):
+        _fields_ = [
+            ("_reserved", ctypes.c_void_p),
+            ("QueryInterface", _FN_QUERY_INTERFACE),
+            ("AddRef", _FN_ADD_REF),
+            ("Release", _FN_RELEASE),
+            ("version", ctypes.c_uint16),
+            ("revision", ctypes.c_uint16),
+            ("Probe", ctypes.c_void_p),
+            ("Start", ctypes.c_void_p),
+            ("Stop", ctypes.c_void_p),
+        ]
+
+    class IOUSBDeviceVTable182(ctypes.Structure):
+        _fields_ = [
+            ("_reserved", ctypes.c_void_p),               # 0
+            ("QueryInterface", _FN_QUERY_INTERFACE),      # 1
+            ("AddRef", _FN_ADD_REF),                      # 2
+            ("Release", _FN_RELEASE),                     # 3
+            ("CreateDeviceAsyncEventSource", ctypes.c_void_p),  # 4
+            ("GetDeviceAsyncEventSource", ctypes.c_void_p),     # 5
+            ("CreateDeviceAsyncPort", ctypes.c_void_p),         # 6
+            ("GetDeviceAsyncPort", ctypes.c_void_p),            # 7
+            ("USBDeviceOpen", _FN_NOARG_IORET),           # 8
+            ("USBDeviceClose", _FN_NOARG_IORET),          # 9
+            ("GetDeviceClass", ctypes.c_void_p),          # 10
+            ("GetDeviceSubClass", ctypes.c_void_p),       # 11
+            ("GetDeviceProtocol", ctypes.c_void_p),       # 12
+            ("GetDeviceVendor", ctypes.c_void_p),         # 13
+            ("GetDeviceProduct", ctypes.c_void_p),        # 14
+            ("GetDeviceReleaseNumber", ctypes.c_void_p),  # 15
+            ("GetDeviceAddress", ctypes.c_void_p),        # 16
+            ("GetDeviceBusPowerAvailable", ctypes.c_void_p),  # 17
+            ("GetDeviceSpeed", ctypes.c_void_p),          # 18
+            ("GetNumberOfConfigurations", ctypes.c_void_p),   # 19
+            ("GetLocationID", ctypes.c_void_p),           # 20
+            ("GetConfigurationDescriptorPtr", ctypes.c_void_p),  # 21
+            ("GetConfiguration", _FN_GET_U8),             # 22
+            ("SetConfiguration", _FN_SET_U8),             # 23
+            ("GetBusFrameNumber", ctypes.c_void_p),       # 24
+            ("ResetDevice", ctypes.c_void_p),             # 25
+            ("DeviceRequest", ctypes.c_void_p),           # 26
+            ("DeviceRequestAsync", ctypes.c_void_p),      # 27
+            ("CreateInterfaceIterator", _FN_CREATE_IF_ITER),  # 28
+            ("USBDeviceOpenSeize", ctypes.c_void_p),      # 29
+            ("DeviceRequestTO", _FN_DEV_REQ_TO),          # 30
+            ("DeviceRequestAsyncTO", ctypes.c_void_p),    # 31
+            ("USBDeviceSuspend", ctypes.c_void_p),        # 32
+            ("USBDeviceAbortPipeZero", ctypes.c_void_p),  # 33
+            ("USBGetManufacturerStringIndex", ctypes.c_void_p),  # 34
+            ("USBGetProductStringIndex", ctypes.c_void_p),       # 35
+            ("USBGetSerialNumberStringIndex", ctypes.c_void_p),  # 36
+        ]
+
+    class IOUSBInterfaceVTable182(ctypes.Structure):
+        _fields_ = [
+            ("_reserved", ctypes.c_void_p),               # 0
+            ("QueryInterface", _FN_QUERY_INTERFACE),      # 1
+            ("AddRef", _FN_ADD_REF),                      # 2
+            ("Release", _FN_RELEASE),                     # 3
+            ("CreateInterfaceAsyncEventSource", ctypes.c_void_p),  # 4
+            ("GetInterfaceAsyncEventSource", ctypes.c_void_p),     # 5
+            ("CreateInterfaceAsyncPort", ctypes.c_void_p),         # 6
+            ("GetInterfaceAsyncPort", ctypes.c_void_p),            # 7
+            ("USBInterfaceOpen", _FN_NOARG_IORET),        # 8
+            ("USBInterfaceClose", _FN_NOARG_IORET),       # 9
+            ("GetInterfaceClass", ctypes.c_void_p),       # 10
+            ("GetInterfaceSubClass", ctypes.c_void_p),    # 11
+            ("GetInterfaceProtocol", ctypes.c_void_p),    # 12
+            ("GetDeviceVendor", ctypes.c_void_p),         # 13
+            ("GetDeviceProduct", ctypes.c_void_p),        # 14
+            ("GetDeviceReleaseNumber", ctypes.c_void_p),  # 15
+            ("GetConfigurationValue", ctypes.c_void_p),   # 16
+            ("GetInterfaceNumber", _FN_GET_U8),           # 17
+            ("GetAlternateSetting", ctypes.c_void_p),     # 18
+            ("GetNumEndpoints", _FN_GET_U8),              # 19
+            ("GetLocationID", ctypes.c_void_p),           # 20
+            ("GetDevice", ctypes.c_void_p),               # 21
+            ("SetAlternateInterface", ctypes.c_void_p),   # 22
+            ("GetBusFrameNumber", ctypes.c_void_p),       # 23
+            ("ControlRequest", ctypes.c_void_p),          # 24
+            ("ControlRequestAsync", ctypes.c_void_p),     # 25
+            ("GetPipeProperties", _FN_GET_PIPE_PROPS),    # 26
+            ("GetPipeStatus", ctypes.c_void_p),           # 27
+            ("AbortPipe", ctypes.c_void_p),               # 28
+            ("ResetPipe", ctypes.c_void_p),               # 29
+            ("ClearPipeStall", ctypes.c_void_p),          # 30
+            ("ReadPipe", ctypes.c_void_p),                # 31
+            ("WritePipe", ctypes.c_void_p),               # 32
+            ("ReadPipeAsync", ctypes.c_void_p),           # 33
+            ("WritePipeAsync", ctypes.c_void_p),          # 34
+            ("ReadIsochPipeAsync", ctypes.c_void_p),      # 35
+            ("WriteIsochPipeAsync", ctypes.c_void_p),     # 36
+            ("ControlRequestTO", ctypes.c_void_p),        # 37
+            ("ControlRequestAsyncTO", ctypes.c_void_p),   # 38
+            ("ReadPipeTO", _FN_READ_PIPE_TO),             # 39
+            ("WritePipeTO", _FN_WRITE_PIPE_TO),           # 40
+            ("ReadPipeAsyncTO", ctypes.c_void_p),         # 41
+            ("WritePipeAsyncTO", ctypes.c_void_p),        # 42
+            ("USBInterfaceGetStringIndex", ctypes.c_void_p),  # 43
+        ]
+
+    _cf = None
+    _iokit = None
+
+    def _load_darwin_frameworks():
+        global _cf, _iokit
+        if _cf is not None and _iokit is not None:
+            return _cf, _iokit
+
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+
+        cf.CFUUIDGetConstantUUIDWithBytes.argtypes = [ctypes.c_void_p] + [ctypes.c_uint8] * 16
+        cf.CFUUIDGetConstantUUIDWithBytes.restype = ctypes.c_void_p
+        cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+        cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+        cf.CFNumberCreate.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p]
+        cf.CFNumberCreate.restype = ctypes.c_void_p
+        cf.CFDictionarySetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        cf.CFDictionarySetValue.restype = None
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        cf.CFRelease.restype = None
+
+        iokit.IOServiceMatching.argtypes = [ctypes.c_char_p]
+        iokit.IOServiceMatching.restype = ctypes.c_void_p
+        iokit.IOServiceGetMatchingServices.argtypes = [
+            ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)
+        ]
+        iokit.IOServiceGetMatchingServices.restype = ctypes.c_int32
+        iokit.IOIteratorNext.argtypes = [ctypes.c_uint32]
+        iokit.IOIteratorNext.restype = ctypes.c_uint32
+        iokit.IOObjectRelease.argtypes = [ctypes.c_uint32]
+        iokit.IOObjectRelease.restype = ctypes.c_int32
+        iokit.IOCreatePlugInInterfaceForService.argtypes = [
+            ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_int32)
+        ]
+        iokit.IOCreatePlugInInterfaceForService.restype = ctypes.c_int32
+        iokit.IODestroyPlugInInterface.argtypes = [ctypes.c_void_p]
+        iokit.IODestroyPlugInInterface.restype = ctypes.c_int32
+
+        _cf, _iokit = cf, iokit
+        return cf, iokit
+
+    def _iokit_err(msg, kr):
+        return "%s (IOReturn=0x%08X)" % (msg, kr & 0xFFFFFFFF)
+
+    def _com_vtable(ptr, vtable_cls):
+        return ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(vtable_cls))).contents.contents
+
+    def _query_usb_interface(iokit, cf, io_service, user_client_uuid, target_uuid, vtable_cls):
+        plugin_type = cf.CFUUIDGetConstantUUIDWithBytes(None, *user_client_uuid)
+        iface_type = cf.CFUUIDGetConstantUUIDWithBytes(None, *_UUID_IOCFPLUGIN)
+        plugin = ctypes.c_void_p()
+        score = ctypes.c_int32(0)
+        kr = iokit.IOCreatePlugInInterfaceForService(
+            io_service, plugin_type, iface_type, ctypes.byref(plugin), ctypes.byref(score)
+        )
+        if kr != _kIOReturnSuccess or not plugin:
+            raise RuntimeError(_iokit_err("IOCreatePlugInInterfaceForService failed", kr))
+        try:
+            target_ptr = ctypes.c_void_p()
+            hr = _com_vtable(plugin, IOCFPlugInVTable).QueryInterface(
+                plugin, CFUUIDBytes(*target_uuid), ctypes.byref(target_ptr)
+            )
+            if hr != 0 or not target_ptr:
+                raise RuntimeError(_iokit_err("QueryInterface failed", hr))
+            return target_ptr, _com_vtable(target_ptr, vtable_cls)
+        finally:
+            iokit.IODestroyPlugInInterface(plugin)
+
+    def _select_bulk_pipes(intf_ptr, intf_vt):
+        num_eps = ctypes.c_uint8(0)
+        kr = intf_vt.GetNumEndpoints(intf_ptr, ctypes.byref(num_eps))
+        if kr != _kIOReturnSuccess:
+            return None, None
+        out_pipe = None
+        in_pipe = None
+        fallback_out = None
+        fallback_in = None
+        direction = ctypes.c_uint8(0)
+        number = ctypes.c_uint8(0)
+        xfer_type = ctypes.c_uint8(0)
+        max_pkt = ctypes.c_uint16(0)
+        interval = ctypes.c_uint8(0)
+        for pipe_ref in range(1, num_eps.value + 1):
+            kr = intf_vt.GetPipeProperties(
+                intf_ptr, pipe_ref,
+                ctypes.byref(direction), ctypes.byref(number), ctypes.byref(xfer_type),
+                ctypes.byref(max_pkt), ctypes.byref(interval),
+            )
+            if kr != _kIOReturnSuccess or xfer_type.value != _kUSBBulk:
+                continue
+            if direction.value == _kUSBOut:
+                if fallback_out is None:
+                    fallback_out = pipe_ref
+                if number.value == (EP_OUT & 0x7F):
+                    out_pipe = pipe_ref
+            elif direction.value == _kUSBIn:
+                if fallback_in is None:
+                    fallback_in = pipe_ref
+                if (0x80 | number.value) == EP_IN:
+                    in_pipe = pipe_ref
+        return out_pipe or fallback_out, in_pipe or fallback_in
+
+    def _find_matching_devices(cf, iokit):
+        for class_name in (b"IOUSBDevice", b"IOUSBHostDevice"):
+            matching = iokit.IOServiceMatching(class_name)
+            if not matching:
+                continue
+            vid_key = cf.CFStringCreateWithCString(None, b"idVendor", _kCFStringEncodingUTF8)
+            pid_key = cf.CFStringCreateWithCString(None, b"idProduct", _kCFStringEncodingUTF8)
+            vid_num = cf.CFNumberCreate(None, _kCFNumberSInt32Type, ctypes.byref(ctypes.c_int32(VID)))
+            pid_num = cf.CFNumberCreate(None, _kCFNumberSInt32Type, ctypes.byref(ctypes.c_int32(PID)))
+            cf.CFDictionarySetValue(matching, vid_key, vid_num)
+            cf.CFDictionarySetValue(matching, pid_key, pid_num)
+            cf.CFRelease(vid_key)
+            cf.CFRelease(pid_key)
+            cf.CFRelease(vid_num)
+            cf.CFRelease(pid_num)
+
+            iterator = ctypes.c_uint32(0)
+            # IOServiceGetMatchingServices consumes one reference to `matching`.
+            kr = iokit.IOServiceGetMatchingServices(0, matching, ctypes.byref(iterator))
+            if kr != _kIOReturnSuccess or not iterator.value:
+                continue
+            services = []
+            try:
+                while True:
+                    svc = iokit.IOIteratorNext(iterator.value)
+                    if not svc:
+                        break
+                    services.append(svc)
+            finally:
+                iokit.IOObjectRelease(iterator.value)
+            if services:
+                return services
+        return []
+
+    class Service(_BaseService):
+        def __init__(self, settle=SETTLE_S):
+            self.settle = settle
+            self.dev = None
+            self.dev_vt = None
+            self.iface = None
+            self.iface_vt = None
+            self.ep_out = None
+            self.ep_in = None
+            self._cf, self._iokit = _load_darwin_frameworks()
+
+            services = _find_matching_devices(self._cf, self._iokit)
+            if not services:
+                raise SystemExit(
+                    "no %04X:%04X USB device found - camera unplugged or not in service mode" % (VID, PID)
+                )
+
+            failures = []
+            try:
+                for dev_svc in services:
+                    if self._open_device(dev_svc, failures):
+                        break
+            except Exception:
+                self.close()
+                raise
+            finally:
+                for dev_svc in services:
+                    self._iokit.IOObjectRelease(dev_svc)
+
+            if not self.iface:
+                self.close()
+                raise SystemExit(
+                    "failed to open %04X:%04X USB service interface: %s"
+                    % (VID, PID, "; ".join(failures) or "no bulk interface found")
+                )
+
+        def _open_device(self, dev_svc, failures):
+            try:
+                dev_ptr, dev_vt = _query_usb_interface(
+                    self._iokit, self._cf, dev_svc,
+                    _UUID_DEVICE_USER_CLIENT, _UUID_USB_DEVICE_182, IOUSBDeviceVTable182,
+                )
+            except Exception as exc:
+                failures.append(str(exc))
+                return False
+
+            cfg = ctypes.c_uint8(0)
+            if dev_vt.GetConfiguration(dev_ptr, ctypes.byref(cfg)) == _kIOReturnSuccess and cfg.value == 0:
+                if dev_vt.USBDeviceOpen(dev_ptr) == _kIOReturnSuccess:
+                    try:
+                        dev_vt.SetConfiguration(dev_ptr, 1)
+                    finally:
+                        dev_vt.USBDeviceClose(dev_ptr)
+
+            req = IOUSBFindInterfaceRequest(
+                _kIOUSBFindInterfaceDontCare,
+                _kIOUSBFindInterfaceDontCare,
+                _kIOUSBFindInterfaceDontCare,
+                _kIOUSBFindInterfaceDontCare,
+            )
+            if_iter = ctypes.c_uint32(0)
+            kr = dev_vt.CreateInterfaceIterator(dev_ptr, ctypes.byref(req), ctypes.byref(if_iter))
+            if kr != _kIOReturnSuccess or not if_iter.value:
+                failures.append(_iokit_err("CreateInterfaceIterator failed", kr))
+                dev_vt.Release(dev_ptr)
+                return False
+
+            candidates = []
+            try:
+                while True:
+                    if_svc = self._iokit.IOIteratorNext(if_iter.value)
+                    if not if_svc:
+                        break
+                    try:
+                        if_ptr, if_vt = _query_usb_interface(
+                            self._iokit, self._cf, if_svc,
+                            _UUID_INTERFACE_USER_CLIENT, _UUID_USB_INTERFACE_182, IOUSBInterfaceVTable182,
+                        )
+                        if_num = ctypes.c_uint8(0xFF)
+                        if_vt.GetInterfaceNumber(if_ptr, ctypes.byref(if_num))
+                        candidates.append((if_num.value, if_ptr, if_vt))
+                    except Exception as exc:
+                        failures.append(str(exc))
+                    finally:
+                        self._iokit.IOObjectRelease(if_svc)
+            finally:
+                self._iokit.IOObjectRelease(if_iter.value)
+
+            candidates.sort(key=lambda item: item[0])
+            opened = None
+            for idx, (if_num, if_ptr, if_vt) in enumerate(candidates):
+                kr = if_vt.USBInterfaceOpen(if_ptr)
+                if kr != _kIOReturnSuccess:
+                    hint = " (exclusive access: close Image Capture / Photos / LUMIX Tether)" if kr == _kIOReturnExclusiveAccess else ""
+                    failures.append(_iokit_err("USBInterfaceOpen(if=%d) failed%s" % (if_num, hint), kr))
+                    if_vt.Release(if_ptr)
+                    continue
+                pipe_out, pipe_in = _select_bulk_pipes(if_ptr, if_vt)
+                if pipe_out is None or pipe_in is None:
+                    failures.append("interface %d has no bulk IN/OUT endpoints" % if_num)
+                    if_vt.USBInterfaceClose(if_ptr)
+                    if_vt.Release(if_ptr)
+                    continue
+                opened = (if_num, if_ptr, if_vt, pipe_out, pipe_in)
+                for _, rem_ptr, rem_vt in candidates[idx + 1:]:
+                    rem_vt.Release(rem_ptr)
+                break
+
+            if not opened:
+                dev_vt.Release(dev_ptr)
+                return False
+
+            if_num, if_ptr, if_vt, pipe_out, pipe_in = opened
+            self.dev = dev_ptr
+            self.dev_vt = dev_vt
+            self.iface = if_ptr
+            self.iface_vt = if_vt
+            self.ep_out = pipe_out
+            self.ep_in = pipe_in
+            print("device path: iokit://%04X:%04X/if%d" % (VID, PID, if_num))
+            print("interface opened")
+            return True
+
+        def close(self):
+            iface = self.iface
+            iface_vt = self.iface_vt
+            dev = self.dev
+            dev_vt = self.dev_vt
+            self.iface = None
+            self.iface_vt = None
+            self.dev = None
+            self.dev_vt = None
+            if iface and iface_vt:
+                try:
+                    iface_vt.USBInterfaceClose(iface)
+                except Exception:
+                    pass
+                try:
+                    iface_vt.Release(iface)
+                except Exception:
+                    pass
+            if dev and dev_vt:
+                try:
+                    dev_vt.Release(dev)
+                except Exception:
+                    pass
+
+        def ctrl(self, index):
+            req = IOUSBDevRequestTO(
+                bmRequestType=0x40,
+                bRequest=0x00,
+                wValue=0,
+                wIndex=index,
+                wLength=0,
+                pData=None,
+                wLenDone=0,
+                noDataTimeout=TIMEOUT_MS,
+                completionTimeout=TIMEOUT_MS,
+            )
+            kr = self.dev_vt.DeviceRequestTO(self.dev, ctypes.byref(req))
+            if kr != _kIOReturnSuccess:
+                raise RuntimeError(_iokit_err("control transfer (wIndex=%d) failed" % index, kr))
+
+        def write(self, data):
+            raw = bytes(data)
+            buf = ctypes.create_string_buffer(raw, len(raw))
+            kr = self.iface_vt.WritePipeTO(
+                self.iface, self.ep_out, buf, len(raw), TIMEOUT_MS, TIMEOUT_MS
+            )
+            if kr != _kIOReturnSuccess:
+                raise RuntimeError(_iokit_err("bulk OUT failed", kr))
+
+        def read(self, size):
+            buf = ctypes.create_string_buffer(size)
+            got = ctypes.c_uint32(size)
+            kr = self.iface_vt.ReadPipeTO(
+                self.iface, self.ep_in, buf, ctypes.byref(got), TIMEOUT_MS, TIMEOUT_MS
+            )
+            if kr != _kIOReturnSuccess:
+                raise RuntimeError(_iokit_err("bulk IN failed", kr))
+            return buf.raw[:got.value]
+
+else:
+    class Service(_BaseService):
+        def __init__(self, settle=SETTLE_S):
+            raise SystemExit("USB service mode transport is currently supported on Windows and macOS only")
 
 
 def frame_checksum(frame):

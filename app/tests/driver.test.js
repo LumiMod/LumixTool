@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DriverManager, parsePnpJson, parsePnputil, INTERFACE_GUID, decodeOutput } = require('../driver');
+const { DriverManager, parsePnpJson, parsePnputil, parseIoregUsb, INTERFACE_GUID, decodeOutput } = require('../driver');
 
 const instanceId = 'USB\\VID_04DA&PID_2370\\CAMERA';
 const goodDevice = { instanceId, service: 'WinUSB', provider: 'LumixTool', problemCode: 0, guidDetectable: true, guids: [INTERFACE_GUID.toLowerCase()] };
@@ -100,8 +100,68 @@ test('status prefers JSON; falls back to pnputil without claiming readiness; fai
   assert.match(failed.error, /access denied/);
 });
 
-test('non-Windows status/install/uninstall never spawn processes', async () => {
-  const manager = new DriverManager({ platform: 'darwin', run: () => { throw new Error('must not run'); } });
+test('macOS IOKit USB detection parses ioreg nodes independently without spawning Windows tools', async () => {
+  const serviceIoreg = [
+    '+-o AppleT6000USBXHCI@00000000  <class AppleT6000USBXHCI>',
+    '| +-o RTL9210@00200000  <class IOUSBHostDevice>',
+    '| |   "idVendor" = 3034',
+    '| |   "idProduct" = 37392',
+    '| +-o DC-S5@00100000  <class IOUSBHostDevice>',
+    '|     "idVendor" = 1242',
+    '|     "idProduct" = 9072',
+  ].join('\n');
+  const service = parseIoregUsb(serviceIoreg);
+  assert.equal(service.supported, true);
+  assert.equal(service.driverRequired, false);
+  assert.equal(service.present, true);
+  assert.equal(service.normalPresent, false);
+  assert.equal(service.ok, true);
+  assert.equal(service.driver, 'IOKit');
+  assert.equal(service.source, 'ioreg');
+
+  const normal = parseIoregUsb([
+    '+-o DC-S5@00100000  <class IOUSBHostDevice>',
+    '    "idVendor" = 0x04da',
+    '    "idProduct" = 0x2382',
+  ].join('\n'));
+  assert.equal(normal.present, false);
+  assert.equal(normal.normalPresent, true);
+  assert.equal(normal.ok, false);
+
+  // Separate nodes must never bleed idVendor from one device into idProduct of another.
+  const crossNode = parseIoregUsb([
+    '+-o PanasonicCardReader@00100000  <class IOUSBHostDevice>',
+    '    "idVendor" = 1242',
+    '+-o MysteryGadget@00200000  <class IOUSBHostDevice>',
+    '    "idProduct" = 9072',
+  ].join('\n'));
+  assert.equal(crossNode.present, false);
+  assert.equal(crossNode.ok, false);
+
+  const manager = new DriverManager({
+    platform: 'darwin',
+    run: async (exe, args) => {
+      assert.equal(exe, '/usr/sbin/ioreg');
+      assert.deepEqual(args, ['-p', 'IOUSB', '-l', '-w', '0']);
+      return { code: 0, stdout: serviceIoreg, stderr: '' };
+    },
+  });
+  assert.equal((await manager.status()).ok, true);
+  for (const action of ['install', 'uninstall']) {
+    const change = await manager.change(action);
+    assert.equal(change.supported, false);
+    assert.equal(change.ok, false);
+  }
+  manager.run = async () => ({ code: 1, stdout: '', stderr: 'ioreg failed' });
+  const failed = await manager.status();
+  assert.equal(failed.supported, true);
+  assert.equal(failed.driverRequired, false);
+  assert.equal(failed.present, null);
+  assert.match(failed.error, /ioreg failed/);
+});
+
+test('unsupported platforms (e.g. Linux) status/install/uninstall never spawn processes', async () => {
+  const manager = new DriverManager({ platform: 'linux', run: () => { throw new Error('must not run'); } });
   assert.deepEqual(await manager.status(), { supported: false });
   for (const action of ['install', 'uninstall']) assert.equal((await manager.change(action)).supported, false);
 });

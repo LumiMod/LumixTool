@@ -2,7 +2,7 @@ export function driverState(driver) {
   if (!driver) return { title: 'desktop.driver.checking', type: 'info' };
   if (!driver.supported) return { title: 'desktop.driver.windows', type: 'info' };
   if (driver.error) return { title: 'desktop.driver.error', type: 'warning' };
-  if (driver.ok) return { title: 'desktop.driver.ok', description: 'desktop.driver.bound', type: 'success' };
+  if (driver.ok) return { title: 'desktop.driver.ok', description: driver.driverRequired === false ? 'desktop.driver.macReady' : 'desktop.driver.bound', type: 'success' };
   if (driver.normalPresent && !driver.present) return { title: 'desktop.driver.normal', type: 'warning' };
   if (!driver.present) return { title: 'desktop.driver.absent', description: 'desktop.connect.restartGuide', type: 'info' };
   if (driver.driverDetectable === false) return { title: 'desktop.driver.unknownBinding', description: 'desktop.driver.checkGuid', type: 'warning' };
@@ -12,4 +12,4 @@ export function driverState(driver) {
   return { title: 'desktop.driver.missing', type: 'warning' };
 }
 
-export const needsDriverSetup = driver => !!driver?.supported && driver.present === true && !driver.ok && !driver.error && driver.driverDetectable !== false && (!driver.winusb || driver.guidRegistered === false);
+export const needsDriverSetup = driver => !!driver?.supported && driver.driverRequired !== false && driver.present === true && !driver.ok && !driver.error && driver.driverDetectable !== false && (!driver.winusb || driver.guidRegistered === false);

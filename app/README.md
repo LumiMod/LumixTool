@@ -38,7 +38,7 @@ Windows 可双击 `start.bat`，若缺少 `renderer-dist\index.html` 会先运�
 
 在「设置 → Python 运行环境」选择 Python 3 可执行文件（Windows 为 `python.exe`）。应用依次检测已保存路径、`LUMIXTOOL_PYTHON`、打包版内置的 Python、兼容变量 `S5_PYTHON`、原版 Windows 运行时路径、`python3` / `python` / `py`。设置保存在系统应用数据目录的 `LumixTool/config.json`；第一次运行时，若新配置不存在，会复制同目录下 `s5-focus-sound/config.json`，不删除旧文件，不覆盖新配置。
 
-**实机通信目前仅支持 Windows**：现有 Python 后端使用 WinUSB。macOS/Linux 正常启动时显示「未连接」及平台提示；可使用模拟模式开发完整界面。
+**实机通信支持 Windows（WinUSB）与 macOS（IOKit，Beta）**：Windows 后端使用 WinUSB，macOS 后端通过纯 ctypes 调用系统原生 IOKit（无需额外驱动，待真机实测）；Linux 启动时显示「未连接」及平台提示，可使用模拟模式开发完整界面。
 
 ## 连接与使用
 
@@ -61,6 +61,16 @@ Windows 可双击 `start.bat`，若缺少 `renderer-dist\index.html` 会先运�
 驱动安装会创建或复用 `CN=LumixTool Driver Signing` 本机自签名证书，并加入 `LocalMachine\Root` 与 `LocalMachine\TrustedPublisher`，私钥保存在 `LocalMachine\My`（不可导出）。该信任影响整台电脑，INF 只匹配 `2370`，不会匹配普通模式 `2382`。卸载应用不清理驱动和证书；在连接指南「高级」中卸载，可选择同时移除证书。安装 / 卸载 / 检测与相机操作共用主进程锁，驱动操作本身无需 Python。
 
 `pnputil` 接受包后，应用会重新检测 WinUSB 服务、设备问题代码和 `DeviceInterfaceGUIDs`；仅三项验证通过才显示「驱动正常」并推进引导。已添加包但未绑定时会保留提示。自签名目录在目标 Windows 的签名策略、Secure Boot、驱动排名和目录格式要求下仍需实测，失败可查看原始输出及 `C:\Windows\INF\setupapi.dev.log`，再使用手动方案。不会更改签名或启动策略。完整说明见 [驱动安装指南](../docs/DRIVER_SETUP.md#3-一键安装lumixtool-内置)。
+
+### macOS 发行包（dmg / zip）
+
+```sh
+cd app
+npm run dist:mac:arm64   # 输出 release/LumixTool-<版本>-mac-arm64.dmg 与 .zip
+# 或 npm run dist:mac:x64 / npm run dist:mac
+```
+
+- `scripts/fetch-python-mac.mjs` 下载 Astral `python-build-standalone`（Python 3.13.18，SHA-256 校验写死在脚本内，缓存于 `vendor/cache/`），解压到 `vendor/python-mac-<arch>/` 并打包为 `Contents/Resources/python/`，无需用户预先安装 Python。
 
 ### Windows 发行包（免安装 zip）
 
@@ -201,7 +211,7 @@ if (!result.ok) throw new Error(result.error || '后端校验失败');
 - `main.js` / `preload.js`：窗口、原生对话框与隔离 IPC。
 - `runtime.js`：Python 检测、配置迁移、输出解析与 mock 后端。
 - `driver.js` / `driver/`：Windows 驱动状态解析、受控提权、INF 模板与安装 / 回滚脚本。
-- `python/s5focus.py`：声表、只读扫描与显式地址写入守卫；`python/s5svc.py`：原有协议实现，未修改。
+- `python/s5focus.py`：声表、只读扫描与显式地址写入守卫；`python/s5svc.py`：USB 服务模式传输层（Windows WinUSB + macOS IOKit）。
 - `mock-sound-table.json`：模拟用 28 项原厂表（长度和地址取自声表文档，辅助字段为模拟值，不用于实机恢复）。
 
 ```sh

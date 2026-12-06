@@ -9,7 +9,10 @@
     "start": "npm run build && electron .",
     "dev": "node scripts/dev.mjs",
     "test": "node --test tests/*.test.js",
-    "dist:win": "node scripts/fetch-python.mjs && vite build && electron-builder --win zip --x64"
+    "dist:win": "node scripts/fetch-python.mjs && vite build && electron-builder --win zip --x64",
+    "dist:mac": "node scripts/fetch-python-mac.mjs && vite build && electron-builder --mac dmg zip",
+    "dist:mac:arm64": "node scripts/fetch-python-mac.mjs --arch arm64 && vite build && electron-builder --mac dmg zip --arm64",
+    "dist:mac:x64": "node scripts/fetch-python-mac.mjs --arch x64 && vite build && electron-builder --mac dmg zip --x64"
   },
   "devDependencies": {
     "@ant-design/icons": "^6.3.4",
@@ -49,13 +52,13 @@
     "asarUnpack": [
       "python/**"
     ],
-    "extraResources": [
-      {
-        "from": "vendor/python-win-amd64",
-        "to": "python"
-      }
-    ],
     "win": {
+      "extraResources": [
+        {
+          "from": "vendor/python-win-amd64",
+          "to": "python"
+        }
+      ],
       "target": [
         {
           "target": "zip",
@@ -65,6 +68,32 @@
         }
       ],
       "artifactName": "LumixTool-${version}-win-x64.${ext}"
+    },
+    "mac": {
+      "category": "public.app-category.photography",
+      "extraResources": [
+        {
+          "from": "vendor/python-mac-${arch}",
+          "to": "python"
+        }
+      ],
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "LumixTool-${version}-mac-${arch}.${ext}"
     }
   }
 }

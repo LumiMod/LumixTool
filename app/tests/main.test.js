@@ -6,7 +6,7 @@ const path = require('node:path');
 const palette = require('../src/palette.json');
 const { EventEmitter } = require('node:events');
 
-async function launch({ dark = false, devUrl, saveResult = { canceled: true }, sd } = {}) {
+async function launch({ dark = false, devUrl, saveResult = { canceled: true }, sd, platform } = {}) {
   const handlers = new Map();
   const windows = [];
   const calls = [];
@@ -48,7 +48,7 @@ async function launch({ dark = false, devUrl, saveResult = { canceled: true }, s
   }
   const ipcMain = { handle: (name, callback) => handlers.set(name, callback) };
   const fakeProcess = new EventEmitter();
-  Object.assign(fakeProcess, { env: { LUMIXTOOL_DEV_URL: devUrl }, platform: sd ? 'win32' : 'darwin', exit: () => { throw new Error('unexpected exit'); } });
+  Object.assign(fakeProcess, { env: { LUMIXTOOL_DEV_URL: devUrl }, platform: platform || (sd ? 'win32' : 'darwin'), exit: () => { throw new Error('unexpected exit'); } });
   const nativeTheme = new EventEmitter();
   nativeTheme.shouldUseDarkColors = dark;
   const electron = { app, BrowserWindow, ipcMain, nativeTheme, shell: { openExternal: async url => { calls.push(url); } }, dialog: {
@@ -125,6 +125,38 @@ test('SD picker suggests only a unique camera drive and verifies the selected co
   files[0].path = '../LIST.TXT';
   assert.equal((await copy('pcstorage')).ok, false);
   assert.equal(scans, 2);
+});
+
+test('macOS SD picker suggests a unique camera volume under /Volumes and ignores ambiguous/root volumes', async () => {
+  let volumes = ['Macintosh HD', 'LUMIX'];
+  const sd = {
+    picked: { canceled: true },
+    io: {
+      ...fs.promises,
+      readdir: async dir => (dir === '/Volumes' ? volumes : []),
+      realpath: async p => (p === '/Volumes/Macintosh HD' ? '/' : p),
+      stat: async p => {
+        if (p === '/Volumes/LUMIX' || p === '/Volumes/CARD_A' || p === '/Volumes/CARD_B' || p === '/Volumes/CARD_A/DCIM') {
+          return { isDirectory: () => true, isFile: () => false };
+        }
+        if (p === '/Volumes/CARD_B/S5_DK.BIN') {
+          return { isDirectory: () => false, isFile: () => true };
+        }
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      },
+    },
+  };
+  const { handlers, calls } = await launch({ sd, platform: 'darwin' });
+  const verify = () => handlers.get('verify-sd-package')({}, {
+    cardMethod: 'pcstorage',
+    files: [{ path: 'MODS/LIST.TXT', base64: Buffer.from('ok').toString('base64') }],
+  });
+  assert.equal((await verify()).canceled, true);
+  assert.equal(calls.at(-1).defaultPath, path.join('/Volumes', 'LUMIX'));
+
+  volumes = ['Macintosh HD', 'CARD_A', 'CARD_B'];
+  assert.equal((await verify()).canceled, true);
+  assert.equal(calls.at(-1).defaultPath, undefined);
 });
 
 const sdFile = (path, text) => ({ path, base64: Buffer.from(text).toString('base64') });

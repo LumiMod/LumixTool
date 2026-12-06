@@ -41,5 +41,13 @@ test('the real guide renders stable driver controls, platform restrictions and o
       navigate() {}, active: false,
     }));
     assert.ok(connectedHtml.includes('自动休眠'), 'connected step reminds about auto-sleep before long writes');
+    const macHtml = renderToStaticMarkup(React.createElement(Guide, {
+      device: { driver: { supported: true, driverRequired: false, present: true, ok: true, winusb: false }, device: {}, api: {}, refreshDriver() {} },
+      navigate() {}, active: true,
+    }));
+    assert.ok(macHtml.includes('USB 接口状态'));
+    assert.ok(macHtml.includes('macOS 原生 IOKit USB 接口已就绪'));
+    assert.ok(!macHtml.includes('id="installDriver"'));
+    assert.ok(!macHtml.includes('Zadig'));
   } finally { await server.close(); }
 });

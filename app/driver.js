@@ -78,6 +78,53 @@ function parsePnputil(text) {
   return summarizeDevices(devices, 'pnputil');
 }
 
+const LUMIX_VENDOR_ID = 0x04da;
+const LUMIX_SERVICE_PID = 0x2370;
+const LUMIX_NORMAL_PID = 0x2382;
+
+function parseNumericProp(line, key) {
+  const match = new RegExp(`"${key}"\\s*=\\s*(0x[0-9a-f]+|\\d+)`, 'i').exec(line);
+  if (!match) return null;
+  return match[1].startsWith('0x') || match[1].startsWith('0X')
+    ? Number.parseInt(match[1].slice(2), 16)
+    : Number.parseInt(match[1], 10);
+}
+
+function parseIoregUsb(text) {
+  let present = false;
+  let normalPresent = false;
+  // Split at each IORegistry node header so vendor/product IDs never bleed across devices.
+  for (const node of String(text || '').split(/(?=^[ \t|]*\+-o\s)/m)) {
+    let vendor = null;
+    let product = null;
+    for (const line of node.split(/\r?\n/)) {
+      // Stop once child attributes aren't in this node's property block or parse per-node lines.
+      const v = parseNumericProp(line, 'idVendor');
+      if (v !== null) vendor = v;
+      const p = parseNumericProp(line, 'idProduct');
+      if (p !== null) product = p;
+    }
+    if (vendor === LUMIX_VENDOR_ID) {
+      if (product === LUMIX_SERVICE_PID) present = true;
+      else if (product === LUMIX_NORMAL_PID) normalPresent = true;
+    }
+  }
+  return {
+    supported: true,
+    driverRequired: false,
+    present,
+    normalPresent,
+    driver: present ? 'IOKit' : null,
+    provider: present ? 'macOS' : null,
+    driverDetectable: present,
+    ok: present,
+    winusb: false,
+    guidRegistered: null,
+    problemCode: present ? 0 : null,
+    source: 'ioreg',
+  };
+}
+
 class DriverManager {
   constructor({ platform = process.platform, directory = path.join(__dirname, 'driver'), run = runCommand, mock = false, mockState = {} } = {}) {
     Object.assign(this, { platform, directory, run, mock, mockState });
@@ -89,6 +136,23 @@ class DriverManager {
 
   async status() {
     if (this.mock) return this.mockStatus();
+    if (this.platform === 'darwin') {
+      try {
+        const result = await this.run('/usr/sbin/ioreg', ['-p', 'IOUSB', '-l', '-w', '0'], { timeout: 5000 });
+        if (result.code !== 0) throw new Error(result.stderr || result.stdout || `ioreg exit ${result.code}`);
+        return parseIoregUsb(result.stdout);
+      } catch (error) {
+        return {
+          supported: true,
+          driverRequired: false,
+          present: null,
+          normalPresent: null,
+          driver: null,
+          ok: false,
+          error: `macOS USB 检测失败：${error.message}`,
+        };
+      }
+    }
     if (this.platform !== 'win32') return { supported: false };
     let primaryError;
     try {
@@ -111,6 +175,9 @@ class DriverManager {
   async change(action, { removeCertificate = false } = {}) {
     if (!['install', 'uninstall'].includes(action)) throw new Error('Invalid driver action.');
     if (this.mock) return this.mockChange(action);
+    if (this.platform === 'darwin') {
+      return { supported: false, ok: false, message: 'macOS 使用系统原生 USB 接口（IOKit），无需安装或卸载驱动。' };
+    }
     if (this.platform !== 'win32') return { supported: false, ok: false, message: '驱动安装仅支持 Windows 10/11。' };
     let work;
     try {
@@ -179,4 +246,4 @@ try {
   }
 }
 
-module.exports = { DriverManager, parsePnpJson, parsePnputil, INTERFACE_GUID, DRIVER_SCENARIOS, DRIVER_RESULTS, decodeOutput };
+module.exports = { DriverManager, parsePnpJson, parsePnputil, parseIoregUsb, INTERFACE_GUID, DRIVER_SCENARIOS, DRIVER_RESULTS, decodeOutput };

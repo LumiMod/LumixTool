@@ -20,7 +20,7 @@ const { Text, Title } = Typography;
 const desktopTheme = {
   token: {
     borderRadius: 8,
-    fontFamily: '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif',
+    fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif',
   },
   components: {
     Card: { headerHeight: 50, headerFontSize: 16, bodyPadding: 20 },

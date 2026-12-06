@@ -51,7 +51,7 @@ export default function Settings({ device }) {
         <Descriptions size="small" column={1} items={[
           { key: 'camera', label: t('settings.supportCamera'), children: t('settings.supportCameraVal') },
           { key: 'mode', label: t('settings.runMode'), children: env?.mock ? t('settings.runModeMock') : t('settings.runModeLocal') },
-          { key: 'platform', label: t('settings.platform'), children: 'Windows · WinUSB' },
+          { key: 'platform', label: t('settings.platform'), children: env?.platform === 'darwin' ? 'macOS · IOKit' : env?.platform === 'win32' ? 'Windows · WinUSB' : (env?.platform || '—') },
           { key: 'theme', label: t('settings.theme'), children: t('settings.themeVal') },
           { key: 'data', label: t('settings.dataDir'), children: <Typography.Text className="break-text">{env?.userData || '…'}</Typography.Text> },
           { key: 'updates', label: t('settings.otaTitle'), children: t('settings.otaTag') },

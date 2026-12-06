@@ -17,9 +17,10 @@ export function useDevice(api) {
     try {
       const driver = await api.driverStatus();
       if (driver.busy) throw new Error(driver.error || '另一个操作正在进行。');
+      const requiresWinusb = driver.driverRequired !== false;
       const bindingLost = driver.present === true && (
-        (driver.driverDetectable === true && driver.winusb === false) ||
-        driver.guidRegistered === false ||
+        (requiresWinusb && driver.driverDetectable === true && driver.winusb === false) ||
+        (requiresWinusb && driver.guidRegistered === false) ||
         (Number.isInteger(driver.problemCode) && driver.problemCode !== 0)
       );
       if (current.current.device.connected && driver.supported && !driver.error && (driver.present === false || bindingLost)) {
@@ -28,7 +29,8 @@ export function useDevice(api) {
         patch({ driver });
       }
     } catch (error) {
-      patch({ driver: { supported: current.current.env?.platform === 'win32' || current.current.env?.mock, ok: false, error: error.message || String(error) } });
+      const supported = ['win32', 'darwin'].includes(current.current.env?.platform) || current.current.env?.mock;
+      patch({ driver: { supported, ok: false, error: error.message || String(error) } });
     }
   }, [api, patch]);
 

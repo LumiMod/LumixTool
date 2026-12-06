@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md) | [日本語](README.ja.md)
 
-LumixTool 是面向 Panasonic LUMIX 相机的本地离线工具箱。Windows 和 Android 都可以用它拍摄套用 LUT 的 JPEG 照片、开启 6K 片门全开与不限时录制，以及自定义机身提示音。
+LumixTool 是面向 Panasonic LUMIX 相机的本地离线工具箱。Windows、macOS（Beta，实机 USB I/O 待真机验证）和 Android 都可以用它拍摄套用 LUT 的 JPEG 照片、开启 6K 片门全开与不限时录制，以及自定义机身提示音。
 
 **下载 v0.4.3**　[Windows x64 免安装包](https://github.com/LumiMod/Lumix_Tool/releases/download/v0.4.3/LumixTool-0.4.3-win-x64.zip) · [Android APK](https://github.com/LumiMod/Lumix_Tool/releases/download/v0.4.3/LumixTool-0.4.3.apk) · [版本说明与校验值](https://github.com/LumiMod/Lumix_Tool/releases/tag/v0.4.3)
 
@@ -85,7 +85,7 @@ LumixTool 是面向 Panasonic LUMIX 相机的本地离线工具箱。Windows 和
 
 ## Windows 版系统要求与使用步骤
 
-- Windows 10 / 11（64 位）；macOS / Linux 只能用模拟模式开发界面。
+- Windows 10 / 11（64 位）；macOS 支持见下方说明；Linux 可用模拟模式开发界面。
 - 受支持的 Panasonic LUMIX 相机（现阶段已适配 DC-S5 v2.9 固件），以及一根能传数据的 USB 线。
 - 不需要单独安装 Python，安装包里已经自带。
 
@@ -93,6 +93,16 @@ LumixTool 是面向 Panasonic LUMIX 相机的本地离线工具箱。Windows 和
 2. **进入服务模式**：相机关机，同时按住机背的回放键（▶）和 `AF-ON` 键不放，再开机，用 USB 连接电脑（设备管理器出现 `04DA:2370` 即成功）。
 3. **安装驱动**（只需一次）：在「连接相机」中点「一键安装驱动」，失败时可参考 [docs/DRIVER_SETUP.md](docs/DRIVER_SETUP.md) 用 Zadig 安装。
 4. **解锁片门全开 / 替换音效**：按界面指引操作；写入完成后用**电源键**关机再开机（**不要拔电池**）即可生效。
+
+## macOS 版系统要求与使用步骤（Beta）
+
+> macOS 版通过系统原生 **IOKit USB** 直接与服务模式相机（`04DA:2370`）通信，**无需安装额外驱动**（不依赖 WinUSB/Zadig）。实机 USB 通信链路尚待在 DC-S5 真机上完整验证，建议先使用只读功能或模拟模式。
+
+- macOS 12+（Apple Silicon `arm64` / Intel `x64`）；发行包内置独立 Python 3.13 运行环境。
+1. 打开打包好的 `LumixTool.app`（`LumixTool-<版本>-mac-<arch>.dmg` 或 `.zip`），若系统提示“无法验证开发者”，请在**系统设置 → 隐私与安全性**中允许打开。
+2. **进入服务模式**：相机关机，同时按住机背的回放键（▶）和 `AF-ON` 键不放再开机，用支持传输数据的 USB 线连接 Mac（`04DA:2370`）。
+3. 若提示 USB 独占访问错误，请先关闭系统「图像捕捉（Image Capture）」、「照片（Photos）」或 LUMIX Tether 等占用相机的程序后再重试。
+4. **写入与热重启**：操作步骤与 Windows 版一致；写入完成后请用**电源键**关机再开机（不要拔电池）。
 
 ## 注意事项
 
@@ -119,6 +129,7 @@ npm run dev          # 开发模式（热更新）
 npm test             # JS 单元测试（Python 测试：python3 -m unittest discover -s python/tests）
 npm run build:android # 构建安卓前端资源
 npm run dist:win     # 打包 Windows 免安装 zip
+npm run dist:mac     # 打包当前架构的 macOS dmg / zip（或指定 dist:mac:arm64 / dist:mac:x64）
 ```
 
 模拟模式（无需连相机）：

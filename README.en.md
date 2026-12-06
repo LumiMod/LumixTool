@@ -69,6 +69,16 @@ These screenshots show the home screen and USB connection guide from an earlier 
 3. **Install WinUSB Driver** (once): Click "One-Click Install Driver" in Connect Camera (or use Zadig per [docs/DRIVER_SETUP.md](docs/DRIVER_SETUP.md)).
 4. **Apply & Warm Reboot**: After writing sounds, toggle the **power switch OFF and ON** (do **not** remove the battery) for changes to take effect.
 
+## macOS Quick Start (Beta)
+
+> macOS uses the native **IOKit USB** framework to talk directly to the camera in Service Mode (`04DA:2370`) — **no extra USB driver installation is required**. Live macOS camera USB I/O is currently **Beta** and awaiting real DC-S5 hardware testing.
+
+- **Requirements**: macOS 12+ (Apple Silicon `arm64` or Intel `x64`), a supported Panasonic LUMIX camera (DC-S5 v2.9), and a data-capable USB cable. Standalone Python 3.13 is bundled in release packages.
+1. Open `LumixTool.app` from `LumixTool-<version>-mac-<arch>.dmg` or `.zip` (for unsigned builds, allow it in **System Settings → Privacy & Security**).
+2. **Enter Service Mode**: Power off the camera, hold **Playback (▶) + AF-ON** together, switch power **ON**, and connect USB (`04DA:2370`).
+3. If macOS reports an exclusive-access error, quit **Image Capture**, **Photos**, or **LUMIX Tether** and click **Detect camera** again.
+4. **Apply & Warm Reboot**: Toggle the **power switch OFF and ON** (do **not** remove the battery) after writing.
+
 ## Notes
 
 - **Write speed**: ~2 ms per sample (~1.5 min for 1 second of audio). Disable camera Auto Power Off / Sleep or tap the touchscreen periodically during long writes.
@@ -85,6 +95,7 @@ npm run dev           # Dev mode with HMR
 npm test              # Run JS tests
 npm run build:android # Build Android WebView bundle
 npm run dist:win      # Package portable Windows zip
+npm run dist:mac      # Package macOS dmg & zip for host arch (or dist:mac:arm64 / dist:mac:x64)
 ```
 
 Mock mode (no camera required):

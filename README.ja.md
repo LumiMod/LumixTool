@@ -81,6 +81,16 @@ Android 8.0 以上・USB OTG 対応スマートフォンから、PC なしで対
 3. **ドライバ導入（初回のみ）**：「カメラ接続」からワンクリック導入（失敗時は [docs/DRIVER_SETUP.md](docs/DRIVER_SETUP.md) を参照）。
 4. **反映方法**：効果音の書込完了後、**バッテリーを入れたまま**電源スイッチを OFF → ON にしてお試しください。
 
+## macOS 版 クイックスタート（Beta）
+
+> macOS 版は標準の **IOKit USB** フレームワークを使ってサービスモード（`04DA:2370`）と直接通信するため、**追加の USB ドライバー導入は不要です**。macOS 実機での USB 通信は現在 **Beta** であり、DC-S5 実機での動作確認待ちです。
+
+- **動作環境**：macOS 12 以降（Apple Silicon `arm64` / Intel `x64`）、対応する Panasonic LUMIX カメラ（DC-S5 v2.9）、データ転送対応 USB ケーブル。リリース版にはスタンドアロン Python 3.13 が同梱されます。
+1. `LumixTool-<version>-mac-<arch>.dmg` または `.zip` から `LumixTool.app` を開きます（未署名ビルドの場合は **システム設定 → プライバシーとセキュリティ** から許可してください）。
+2. **サービスモードで起動**：カメラの電源を切り、**再生ボタン（▶）+ AF-ON** を押しながら電源を ON にし、USB で Mac と接続します（`04DA:2370`）。
+3. 排他アクセスエラーが出る場合は、**イメージキャプチャ** / **写真** / **LUMIX Tether** などのアプリを終了して再検出してください。
+4. **反映方法**：書込完了後は**バッテリーを入れたまま**電源スイッチを OFF → ON にして反映します。
+
 ![Windows v0.3.2 カメラ接続ガイド](docs/images/windows-0.3.2-connection.png)
 
 ## 注意事項
@@ -99,6 +109,7 @@ npm run dev           # 開発モード（HMR）
 npm test              # JS テスト実行
 npm run build:android # Android WebView 用バンドルをビルド
 npm run dist:win      # Windows ポータブル zip を作成
+npm run dist:mac      # 実行環境の macOS dmg / zip を作成（dist:mac:arm64 / dist:mac:x64 も利用可能）
 ```
 
 モックモード（実機なしでの UI 確認）：

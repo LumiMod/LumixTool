@@ -115,7 +115,7 @@ test('open gate refuses unverified mock firmware, bad arguments and non-Windows 
   });
   const platformRefused = await live.setUnlock(true);
   assert.equal(platformRefused.ok, false);
-  assert.match(platformRefused.error, /Windows WinUSB/);
+  assert.match(platformRefused.error, /Windows 或 macOS/);
 });
 
 test('desktop open gate renders mode chooser, Cinema Mode, RAM/Flash states, warnings, and progress', async () => {

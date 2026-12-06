@@ -31,8 +31,14 @@ const runtime = new Runtime({
   legacyConfigPath: path.join(app.getPath('appData'), 's5-focus-sound', 'config.json'),
   // Packaged builds unpack python/ from the asar so an external interpreter can read it.
   scriptPath: path.join(__dirname.replace(/app\.asar$/, 'app.asar.unpacked'), 'python', 's5focus.py'),
-  // Release builds ship the official Windows embeddable Python under resources/python.
-  bundledPython: app.isPackaged && process.platform === 'win32' ? path.join(process.resourcesPath, 'python', 'python.exe') : null,
+  // Release builds ship standalone Python under resources/python.
+  bundledPython: app.isPackaged
+    ? (process.platform === 'win32'
+        ? path.join(process.resourcesPath, 'python', 'python.exe')
+        : process.platform === 'darwin'
+          ? path.join(process.resourcesPath, 'python', 'bin', 'python3')
+          : null)
+    : null,
   mock: process.env.LUMIXTOOL_MOCK === '1',
   autoTriggerFlash: process.env.LUMIXTOOL_MOCK === '1',
   onProgress: progress => {
@@ -50,7 +56,7 @@ function createWindow() {
       contextIsolation: true, nodeIntegration: false, sandbox: true,
     },
   });
-  win.setMenuBarVisibility(false);
+  if (process.platform !== 'darwin') win.setMenuBarVisibility(false);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.on('will-attach-webview', event => event.preventDefault());
@@ -68,10 +74,13 @@ function createWindow() {
     // only the owner (seen on a custom-ACL data drive) make it fail to start,
     // and the app would otherwise exit without ever showing a window.
     const appDir = path.dirname(process.execPath);
+    const detail = process.platform === 'darwin'
+      ? `程序所在路径：\n${appDir}\n\n请检查应用包是否完整或文件权限是否正常，建议将 LumixTool.app 移至「应用程序」目录后再打开。`
+      : `程序所在文件夹：\n${appDir}\n\n这个文件夹的权限只允许你的账户访问，Windows 的界面沙箱进程读不到其中的文件。\n\n解决办法（任选其一）：\n1. 把整个 LumixTool 文件夹移到桌面或「文档」等系统默认目录再运行；\n2. 在 cmd 中给 Users 组读取权限：\n   icacls "${appDir}" /grant *S-1-5-32-545:(OI)(CI)RX /T`;
     dialog.showMessageBoxSync({
       type: 'error', title: 'LumixTool 无法启动',
       message: 'LumixTool 的界面进程无法读取程序文件，窗口打不开。',
-      detail: `程序所在文件夹：\n${appDir}\n\n这个文件夹的权限只允许你的账户访问，Windows 的界面沙箱进程读不到其中的文件。\n\n解决办法（任选其一）：\n1. 把整个 LumixTool 文件夹移到桌面或「文档」等系统默认目录再运行；\n2. 在 cmd 中给 Users 组读取权限：\n   icacls "${appDir}" /grant *S-1-5-32-545:(OI)(CI)RX /T`,
+      detail,
       buttons: ['退出'],
     });
     app.quit();
@@ -83,7 +92,9 @@ function createWindow() {
     const answer = dialog.showMessageBoxSync(win, {
       type: 'warning', title: '操作尚未完成',
       message: '设备操作正在进行，确定退出 LumixTool？',
-      detail: '建议等待完成。退出会中断相机操作；已启动的管理员驱动脚本可能继续运行。',
+      detail: process.platform === 'win32'
+        ? '建议等待完成。退出会中断相机操作；已启动的管理员驱动脚本可能继续运行。'
+        : '建议等待完成。退出会中断当前相机操作。',
       buttons: ['继续等待', '退出'], defaultId: 0, cancelId: 0,
     });
     if (answer === 0) event.preventDefault();
@@ -203,8 +214,34 @@ ipcMain.handle('copy-firmware-to-sd', async (_event, options) => {
   });
 });
 // A missing or ambiguous drive leaves the directory picker at its usual location.
-function detectCameraSdRoot() {
-  if (process.platform !== 'win32') return Promise.resolve(undefined);
+async function detectCameraSdRoot() {
+  if (process.platform === 'darwin') {
+    try {
+      const entries = await fs.promises.readdir('/Volumes');
+      const matches = [];
+      for (const name of entries) {
+        if (!name || name.startsWith('.')) continue;
+        const root = path.join('/Volumes', name);
+        try {
+          const real = await fs.promises.realpath(root);
+          if (real === '/') continue;
+          const info = await fs.promises.stat(root);
+          if (!info.isDirectory()) continue;
+          if (name.toUpperCase() === 'LUMIX') {
+            matches.push(root);
+            continue;
+          }
+          const hasDcim = await fs.promises.stat(path.join(root, 'DCIM')).then(s => s.isDirectory(), () => false);
+          const hasDk = await fs.promises.stat(path.join(root, 'S5_DK.BIN')).then(s => s.isFile(), () => false);
+          if (hasDcim || hasDk) matches.push(root);
+        } catch {}
+      }
+      return matches.length === 1 ? matches[0] : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (process.platform !== 'win32') return undefined;
   const query = `
     foreach ($drive in [IO.DriveInfo]::GetDrives()) {
       try {

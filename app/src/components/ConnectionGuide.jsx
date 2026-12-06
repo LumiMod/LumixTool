@@ -19,6 +19,7 @@ export default function ConnectionGuide({ device, navigate, active }) {
   const unsupported = driver?.supported === false;
   const page = manualPage === 'prepare' ? 0 : ready ? 2
     : manualPage === 'usb' || detected || unsupported ? 1 : 0;
+  const requiresDriver = driver?.driverRequired !== false;
   const needsInstall = needsDriverSetup(driver);
   const driverPanel = needsInstall || unsupported;
   const missingPython = driver?.ok && (camera.pythonMissing || (device.env && !device.env.python));
@@ -83,8 +84,9 @@ export default function ConnectionGuide({ device, navigate, active }) {
             : <Button id="verifyDevice" type="primary" disabled={locked} loading={pending} icon={<UsbOutlined />}
                 onClick={detect}>{t(tested ? 'wiz.s1.recheck' : 'desktop.connect.detect')}</Button>}
         </div>
-        <details className="connection-details"><summary>{t('desktop.connect.driver')}</summary>
-          {(!detected || driver.ok) && <DriverStatus driver={driver} />}<DriverResult device={device} /><DriverSetup device={device} maintenanceOnly />
+        <details className="connection-details"><summary>{t(requiresDriver ? 'desktop.connect.driver' : 'desktop.connect.usbStatus')}</summary>
+          {(!detected || driver.ok) && <DriverStatus driver={driver} />}
+          {requiresDriver && <><DriverResult device={device} /><DriverSetup device={device} maintenanceOnly /></>}
         </details>
       </>}
       <Button type="text" className="guide-back" icon={<ArrowLeftOutlined />} onClick={() => showStep('prepare')}>{t('desktop.connect.viewStart')}</Button>
@@ -97,8 +99,9 @@ export default function ConnectionGuide({ device, navigate, active }) {
         <Button disabled={device.actionLocked} onClick={() => navigate('lut-direct')}>{t('nav.lut')}</Button>
       </div>
       <p className="connection-note">{t('desktop.connect.sleep')}</p>
-      <details className="connection-details"><summary>{t('desktop.connect.driver')}</summary>
-        <DriverStatus driver={driver} /><DriverResult device={device} /><DriverSetup device={device} maintenanceOnly />
+      <details className="connection-details"><summary>{t(requiresDriver ? 'desktop.connect.driver' : 'desktop.connect.usbStatus')}</summary>
+        <DriverStatus driver={driver} />
+        {requiresDriver && <><DriverResult device={device} /><DriverSetup device={device} maintenanceOnly /></>}
         <Button type="link" onClick={() => showStep('prepare')}>{t('desktop.connect.viewStart')}</Button>
       </details>
     </section>}

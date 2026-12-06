@@ -189,7 +189,7 @@ test('firmware update bypass refuses unverified firmware, invalid arguments, and
   });
   const platformRefused = await live.setUpdateBypass(true);
   assert.equal(platformRefused.ok, false);
-  assert.match(platformRefused.error, /Windows WinUSB/);
+  assert.match(platformRefused.error, /Windows 或 macOS/);
 });
 
 test('firmware safety verifier rejects wrong size, missing files, and hard-lock whitelist cleanly (zh/en/ja)', async t => {
