@@ -22,9 +22,10 @@ Welcome! Just fill in what applies—no need to overthink it. Draft PRs are alwa
 
 ## 影响范围 / Affected Areas
 
-- [ ] Windows 桌面端 (`app/`)
+<!-- 完全欢迎单端 PR，只需勾选实际改动的部分 / Single-platform PRs are welcome; check only what applies -->
+- [ ] 桌面端（Windows / macOS）(`app/`)
 - [ ] Android 端 (`android/`)
-- [ ] Python 后端 (`app/python/`)
+- [ ] Python 后端与 USB 协议 (`app/python/`)
 - [ ] 固件安全 / 内存读写 / Payload (`app/firmware-safety.js`, `app/memory.mjs`, `payloads/`)
 - [ ] 文档 / 多语言文案 (`docs/`, `README*.md`, `app/src/i18n.jsx`)
 
@@ -41,7 +42,7 @@ Welcome! Just fill in what applies—no need to overthink it. Draft PRs are alwa
 
 - [ ] `cd app && npm test`
 - [ ] `cd app && npm run build` / `npm run build:android`
-- [ ] `python -m unittest discover -s app/python/tests`
+- [ ] `python -m unittest discover -s app/python/tests -v`（及 `python3 app/python/s5svc.py selftest`）
 - [ ] `cd android && ./gradlew testDebugUnitTest`
 
 ## 固件与内存安全自查 / Camera Safety Check
