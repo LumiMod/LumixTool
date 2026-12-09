@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "version": "1.0.0-bundled",
+  "releaseDate": "2026-12-06",
+  "modelId": "dc-s5",
+  "targetBodyVersion": "0x0290",
+  "flashedBodyVersion": "0x0200",
+  "distribution": {
+    "mode": "bundled",
+    "remoteManifestUrl": null,
+    "fallbackToBundled": true
+  },
+  "core": {
+    "path": "S5_DK.BIN",
+    "url": "./luminol/S5_DK.BIN",
+    "bytes": 61344,
+    "crc32": "0x14C15711",
+    "sha256": "2abfd668fc12ffd70d49a48653bc351542f4f34daaedf88553c4ce2644d289a1"
+  },
+  "firmwares": {
+    "base": {
+      "id": "base",
+      "targetName": "S5___V30.BIN",
+      "bundledFilename": "S5___V29_DEVKIT_BASE.bin",
+      "allowPartitions": [],
+      "supportsNetwork": false,
+      "expectedBytes": 90238464
+    },
+    "net": {
+      "id": "net",
+      "targetName": "S5___V30.BIN",
+      "bundledFilename": "S5___V29_DEVKIT_NET.bin",
+      "allowPartitions": ["rootfs1"],
+      "supportsNetwork": true,
+      "expectedBytes": 90238464
+    }
+  },
+  "plugins": [
+    {
+      "id": "lut17",
+      "file": "lut17.s5p",
+      "url": "./luminol/MODS/lut17.s5p",
+      "defaultEnabled": true,
+      "bundled": true,
+      "requiresNet": false,
+      "experimental": false,
+      "bytes": 58816,
+      "crc32": "0xFB049AB4"
+    },
+    {
+      "id": "v_patch",
+      "file": "v_patch.s5p",
+      "url": "./luminol/MODS/v_patch.s5p",
+      "defaultEnabled": true,
+      "bundled": true,
+      "requiresNet": false,
+      "experimental": false,
+      "bytes": 10104,
+      "crc32": "0x09E23AF4"
+    },
+    {
+      "id": "wfm",
+      "file": "wfm.s5p",
+      "url": "./luminol/MODS/wfm.s5p",
+      "defaultEnabled": false,
+      "bundled": true,
+      "requiresNet": false,
+      "experimental": false,
+      "bytes": 5308,
+      "crc32": "0x3CD2EF6B"
+    },
+    {
+      "id": "cinhud",
+      "file": "cinhud.s5p",
+      "url": "./luminol/MODS/cinhud.s5p",
+      "defaultEnabled": false,
+      "bundled": true,
+      "requiresNet": false,
+      "experimental": false,
+      "bytes": 6152,
+      "crc32": "0x45ECF517"
+    },
+    {
+      "id": "dualiso",
+      "file": "dualiso.s5p",
+      "url": "./luminol/MODS/dualiso.s5p",
+      "defaultEnabled": false,
+      "bundled": true,
+      "requiresNet": false,
+      "experimental": false,
+      "bytes": 2320,
+      "crc32": "0x3554FCE6"
+    },
+    {
+      "id": "sfx",
+      "file": "sfx.s5p",
+      "url": "./luminol/MODS/sfx.s5p",
+      "defaultEnabled": false,
+      "bundled": true,
+      "requiresNet": false,
+      "experimental": false,
+      "bytes": 6960,
+      "crc32": "0xA68D9021"
+    },
+    {
+      "id": "menu_bg",
+      "file": "menu_bg.s5p",
+      "url": "./luminol/MODS/menu_bg.s5p",
+      "defaultEnabled": false,
+      "bundled": true,
+      "requiresNet": false,
+      "experimental": false,
+      "bytes": 4112,
+      "crc32": "0x49820806"
+    },
+    {
+      "id": "flash",
+      "file": "flash.s5p",
+      "url": "./luminol/MODS/flash.s5p",
+      "defaultEnabled": false,
+      "bundled": true,
+      "requiresNet": false,
+      "experimental": false,
+      "bytes": 18588,
+      "crc32": "0x7F58F7B3"
+    },
+    {
+      "id": "lidareye",
+      "file": "lidareye.s5p",
+      "url": "./luminol/MODS/lidareye.s5p",
+      "defaultEnabled": false,
+      "bundled": true,
+      "requiresNet": false,
+      "experimental": true,
+      "bytes": 3632,
+      "crc32": "0x0D17E14F"
+    },
+    {
+      "id": "neontst",
+      "file": "neontst.s5p",
+      "url": "./luminol/MODS/neontst.s5p",
+      "defaultEnabled": false,
+      "bundled": true,
+      "requiresNet": false,
+      "experimental": true,
+      "bytes": 7384,
+      "crc32": "0x1BAE6F1E"
+    },
+    {
+      "id": "lumixlab",
+      "file": "lumixlab.s5p",
+      "url": "./luminol/MODS/lumixlab.s5p",
+      "defaultEnabled": false,
+      "bundled": false,
+      "requiresNet": true,
+      "experimental": false,
+      "bytes": 0,
+      "crc32": null
+    },
+    {
+      "id": "netssh",
+      "file": "netssh.s5p",
+      "url": "./luminol/MODS/netssh.s5p",
+      "defaultEnabled": false,
+      "bundled": false,
+      "requiresNet": true,
+      "experimental": false,
+      "bytes": 0,
+      "crc32": null
+    }
+  ]
+}

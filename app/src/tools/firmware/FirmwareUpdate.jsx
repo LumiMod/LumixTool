@@ -3,13 +3,15 @@ import {
   Progress, Space, Spin, Steps, Tag, Typography,
 } from 'antd';
 import {
-  CheckCircleFilled, CheckCircleOutlined, CloseCircleOutlined, CloseOutlined, DownOutlined, FileProtectOutlined,
+  BookOutlined, CheckCircleFilled, CheckCircleOutlined, CloseCircleOutlined, CloseOutlined, DownOutlined, FileProtectOutlined,
   FolderOpenOutlined, InfoCircleOutlined, QuestionCircleOutlined, ReloadOutlined,
   SafetyCertificateOutlined, SaveOutlined, ThunderboltOutlined, UndoOutlined, UnlockOutlined, UpOutlined, UsbOutlined, WarningOutlined,
 } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import { useI18n } from '../../i18n';
 import SdExtensionWizard from '../sdext/SdExtensionWizard';
+import LuminolInstallWizard from './LuminolInstallWizard';
+import { BUNDLED_LUMINOL_RELEASE } from './luminolRelease.mjs';
 import './FirmwareUpdate.css';
 
 const { Text, Paragraph } = Typography;
@@ -100,11 +102,13 @@ export default function FirmwareUpdate({
   onPickFirmware = null,
   onVerifyFirmware = null,
   onCopyFirmwareToSd = null,
+  onCopySd = null,
   onSetUpdateBypass = null,
   onSetLuminolRam = null,
   onStageFlash = null,
   onVerifyFlash = null,
   onCancelFlash = null,
+  backHandlerRef = null,
   hideLuminol = false,
 } = {}) {
   if (!mobile) return <DesktopFirmwareUpdate device={device} navigate={navigate} />;
@@ -121,17 +125,20 @@ export default function FirmwareUpdate({
     onPickFirmware={onPickFirmware}
     onVerifyFirmware={onVerifyFirmware}
     onCopyFirmwareToSd={onCopyFirmwareToSd}
+    onCopySd={onCopySd}
     onSetUpdateBypass={onSetUpdateBypass}
     onSetLuminolRam={onSetLuminolRam}
     onStageFlash={onStageFlash}
     onVerifyFlash={onVerifyFlash}
     onCancelFlash={onCancelFlash}
+    backHandlerRef={backHandlerRef}
     hideLuminol={hideLuminol}
   />;
 }
 
 function DesktopFirmwareUpdate({ device, navigate }) {
   const [prepareSd, setPrepareSd] = useState(false);
+  const [luminolWizardStep, setLuminolWizardStep] = useState(null);
   const { lang, t } = useI18n();
   const { api, device: cameraInfo = {}, busy, progress, locked, checking, env } = device || {};
 
@@ -457,6 +464,74 @@ function DesktopFirmwareUpdate({ device, navigate }) {
   const switches = verifyDesc?.switches;
 
   return <Flex vertical gap={16} className="fw-update">
+    {/* Primary Entry: One-Click Luminol 7-Step Installer */}
+    <Card
+      id="fwLuminolOneClickCard"
+      title={<Space><SafetyCertificateOutlined />{t('lumWiz.cardTitle')}</Space>}
+      extra={<Tag color="processing">Luminol v{BUNDLED_LUMINOL_RELEASE.version}</Tag>}
+    >
+      <Paragraph style={{ marginBottom: 12 }}>
+        {t('lumWiz.cardDesc')}
+      </Paragraph>
+      <Space wrap style={{ marginBottom: 14 }}>
+        <Tag>{t('lumWiz.chipStep1')}</Tag>
+        <Tag>{t('lumWiz.chipStep2')}</Tag>
+        <Tag>{t('lumWiz.chipStep3')}</Tag>
+        <Tag>{t('lumWiz.chipStep4')}</Tag>
+        <Tag>{t('lumWiz.chipStep5')}</Tag>
+        <Tag>{t('lumWiz.chipStep6')}</Tag>
+        <Tag>{t('lumWiz.chipStep7')}</Tag>
+      </Space>
+      <div>
+        <Space wrap>
+          <Button
+            id="btnStartLuminolWizard"
+            type="primary"
+            size="large"
+            icon={<ThunderboltOutlined />}
+            onClick={() => setLuminolWizardStep(1)}
+          >
+            {t('lumWiz.startBtn')}
+          </Button>
+          <Button
+            id="btnOpenLuminolManual"
+            size="large"
+            icon={<BookOutlined />}
+            onClick={() => setLuminolWizardStep(7)}
+          >
+            {t('lumWiz.s1.openManual')}
+          </Button>
+        </Space>
+      </div>
+    </Card>
+
+    {luminolWizardStep !== null && <LuminolInstallWizard
+      device={cameraInfo}
+      checking={checking}
+      busy={!!busy}
+      initialStep={luminolWizardStep}
+      onClose={() => setLuminolWizardStep(null)}
+      onOpenConnect={() => { setLuminolWizardStep(null); navigate?.('connection'); }}
+      onRefresh={() => device?.refreshDevice?.()}
+      onGetRelease={() => api?.getLuminolRelease?.()}
+      onPickFirmware={() => api?.pickFirmware?.()}
+      onInstallToSd={opts => api?.installLuminolToSd?.(opts)}
+      onSetUpdateBypass={async enable => {
+        if (!api?.setUpdateBypass) return { ok: false, error: t('fw.opFailed') };
+        const res = await device.runOperation({
+          tool: 'firmware-update',
+          label: enable ? t('fw.unlockingLabel') : t('fw.restoringLabel'),
+          execute: () => api.setUpdateBypass(enable),
+        });
+        return res;
+      }}
+      onSubscribeProgress={cb => api?.onProgress?.(cb)}
+    />}
+
+    {/* Secondary Collapsible Section: Manual Custom .bin Safe Update Verifier & Legacy Tools */}
+    <details className="fw-procedure">
+      <summary>{t('lumWiz.advancedSummary')}</summary>
+      <Flex vertical gap={16}>
     {/* Top High-Risk Warning */}
     <Alert
       id="fwWarningAlert"
@@ -1039,6 +1114,8 @@ function DesktopFirmwareUpdate({ device, navigate }) {
         </Checkbox>
       </Modal>
     </Card>
+      </Flex>
+    </details>
   </Flex>;
 }
 
@@ -1055,14 +1132,17 @@ function MobileFirmwareUpdate({
   onPickFirmware,
   onVerifyFirmware,
   onCopyFirmwareToSd,
+  onCopySd = null,
   onSetUpdateBypass,
   onSetLuminolRam,
   onStageFlash,
   onVerifyFlash,
   onCancelFlash,
+  backHandlerRef = null,
   hideLuminol = false,
 }) {
   const { lang, t } = useI18n();
+  const [luminolWizardStep, setLuminolWizardStep] = useState(null);
   const [helpTopic, setHelpTopic] = useState(null); // null | 'warn' | 'checker' | 'bypass' | 'luminol'
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [strictMode, setStrictMode] = useState(false);
@@ -1394,6 +1474,53 @@ function MobileFirmwareUpdate({
           : t('fw.stateLocked');
 
   return <section className="stack" aria-label={t('mobile.home.firmwareTitle')}>
+    {/* Primary Entry: One-Click Luminol 7-Step Installer */}
+    <div id="fwLuminolOneClickCard" className="white-card">
+      <div className="card-head">
+        <strong>{t('lumWiz.cardTitle')}</strong>
+        <span className="m-pill is-info">v{BUNDLED_LUMINOL_RELEASE.version}</span>
+      </div>
+      <p className="m-subcopy">{t('lumWiz.cardDesc')}</p>
+      <div className="btn-row" style={{ marginTop: 12 }}>
+        <button
+          id="btnStartLuminolWizard"
+          type="button"
+          className="primary-btn"
+          onClick={() => setLuminolWizardStep(1)}
+        >
+          <ThunderboltOutlined />{t('lumWiz.startBtn')}
+        </button>
+        <button
+          id="btnOpenLuminolManual"
+          type="button"
+          className="ghost-btn"
+          onClick={() => setLuminolWizardStep(7)}
+        >
+          <BookOutlined />{t('lumWiz.s1.openManual')}
+        </button>
+      </div>
+    </div>
+
+    {luminolWizardStep !== null && <LuminolInstallWizard
+      device={deviceState}
+      checking={checking}
+      busy={busy}
+      initialStep={luminolWizardStep}
+      backHandlerRef={backHandlerRef}
+      onClose={() => setLuminolWizardStep(null)}
+      onOpenConnect={() => { setLuminolWizardStep(null); onOpenConnect?.(); }}
+      onRefresh={onRefreshDevice}
+      onPickFirmware={onPickFirmware}
+      onVerifyFirmware={onVerifyFirmware}
+      onCopyFirmwareToSd={onCopyFirmwareToSd}
+      onCopySd={onCopySd}
+      onSetUpdateBypass={onSetUpdateBypass}
+    />}
+
+    {/* Secondary Collapsible Section: Manual Custom .bin Safe Update Verifier */}
+    <details className="fw-procedure">
+      <summary>{t('lumWiz.advancedSummary')}</summary>
+      <div className="stack" style={{ marginTop: 10 }}>
     {/* Single-line safety banner with tap-to-open detail icon */}
     <button
       id="fwWarningAlert"
@@ -1991,5 +2118,7 @@ function MobileFirmwareUpdate({
         </button>
       </div>
     </div>}
+      </div>
+    </details>
   </section>;
 }
