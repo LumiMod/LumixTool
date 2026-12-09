@@ -12,6 +12,7 @@ const root = path.resolve(__dirname, '../src');
 const cameraScreens = new Map([
   ['components/wizard/UsbMenuScreen.jsx', ['#7096ff', '#ffdf2e']],
   ['components/wizard/CameraMenuScreen.jsx', ['#ff3745', '#ffe52d']],
+  ['components/wizard/LuminolMenuScreens.jsx', ['#7096ff', '#ffdf2e']],
   ['components/wizard/camera-menu.css', ['#ffdf2e', '#fff4a0']],
   ['tools/lut/LutMenuPreview.css', ['#a9c9ff', '#a59aff', '#ffda49']],
 ]);

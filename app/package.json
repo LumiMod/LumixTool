@@ -35,6 +35,7 @@
       "main.js",
       "src/palette.json",
       "src/official-restore.json",
+      "src/luminol-release.json",
       "official-restore.js",
       "preload.js",
       "runtime.js",

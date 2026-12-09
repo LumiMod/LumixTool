@@ -5,6 +5,7 @@ const path = require('node:path');
 const { app, BrowserWindow, ipcMain, dialog, nativeTheme, shell } = require('electron');
 const { Runtime } = require('./runtime');
 const palette = require(path.join(__dirname, 'src', 'palette.json'));
+const luminolRelease = require(path.join(__dirname, 'src', 'luminol-release.json'));
 const windowBackground = () => (nativeTheme.shouldUseDarkColors ? palette.dark : palette.light).bg;
 const { createOfficialRestore } = require(path.join(__dirname, 'official-restore.js'));
 
@@ -379,6 +380,85 @@ async function processSdPackage(options, verifiedOnly) {
 
 ipcMain.handle('copy-sd-package', (_event, options) => processSdPackage(options, false));
 ipcMain.handle('verify-sd-package', (_event, options) => processSdPackage(options, true));
+
+function resolveBundledLuminolFirmware(variant) {
+  const safeVariant = variant === 'net' ? 'net' : 'base';
+  const entry = luminolRelease?.firmwares?.[safeVariant];
+  const targetName = entry?.targetName || 'S5___V30.BIN';
+  if (runtime.mock) {
+    return {
+      available: true,
+      mock: true,
+      path: `MOCK_BUNDLED:${safeVariant}`,
+      size: entry?.expectedBytes || 90238464,
+      targetName,
+    };
+  }
+  const filename = entry?.bundledFilename;
+  if (!filename) return { available: false, path: null, size: 0, targetName };
+  const candidates = [];
+  if (app.isPackaged && process.resourcesPath) {
+    candidates.push(path.join(process.resourcesPath, 'luminol-firmware', filename));
+  }
+  candidates.push(path.join(__dirname, 'vendor', 'luminol-firmware', filename));
+  for (const candidate of candidates) {
+    try {
+      const stat = fs.statSync(candidate);
+      if (stat.isFile() && stat.size > 0) {
+        return { available: true, path: candidate, size: stat.size, targetName };
+      }
+    } catch {}
+  }
+  return { available: false, path: null, size: 0, targetName };
+}
+
+ipcMain.handle('get-luminol-release', () => ({
+  ok: true,
+  version: luminolRelease.version,
+  releaseDate: luminolRelease.releaseDate,
+  source: luminolRelease.distribution?.mode || 'bundled',
+  distribution: luminolRelease.distribution,
+  firmwares: {
+    base: resolveBundledLuminolFirmware('base'),
+    net: resolveBundledLuminolFirmware('net'),
+  },
+}));
+
+ipcMain.handle('install-luminol-to-sd', async (_event, options) => {
+  const variant = options?.variant === 'net' ? 'net' : 'base';
+  const skipFirmware = options?.skipFirmware === true;
+  const source = validateSdPackage(options);
+  if (!source.ok) return source;
+  const bundled = resolveBundledLuminolFirmware(variant);
+  let sourcePath = bundled.available ? bundled.path : null;
+  if (typeof options?.firmwarePath === 'string' && path.isAbsolute(options.firmwarePath)) {
+    sourcePath = options.firmwarePath;
+  }
+  if (!skipFirmware && !sourcePath) {
+    return { ok: false, code: 'FW_MISSING', error: '当前安装包未内置该版本的底座固件，请先在步骤 2 选择本地 .bin 文件。' };
+  }
+  let destDir = null;
+  if (runtime.mock) {
+    destDir = 'MOCK_SD:/';
+  } else {
+    const picked = await dialog.showOpenDialog(win, {
+      title: '选择 SD 卡根目录',
+      defaultPath: options?.cardMethod === 'pcstorage' ? await detectCameraSdRoot() : undefined,
+      properties: ['openDirectory'],
+    });
+    if (picked.canceled || !picked.filePaths?.[0]) return { ok: true, canceled: true };
+    destDir = picked.filePaths[0];
+  }
+  return runtime.installLuminolToSd({
+    sourcePath,
+    destDir,
+    targetName: bundled.targetName || 'S5___V30.BIN',
+    variant,
+    files: source.files,
+    skipFirmware,
+    lang: typeof options?.lang === 'string' ? options.lang : 'zh',
+  });
+});
 ipcMain.handle('read-file', async (_event, filename) => {
   if (typeof filename !== 'string' || !path.isAbsolute(filename)) throw new Error('无效的文件路径。');
   const stat = await fs.promises.stat(filename);
