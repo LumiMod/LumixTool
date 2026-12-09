@@ -264,23 +264,23 @@ async function detectCameraSdRoot() {
 function validateSdPackage(options) {
   const list = Array.isArray(options?.files) ? options.files : [];
   const invalid = (rel, error) => ({ ok: false, code: 'SD_VERIFY', path: rel, error });
-  if (!list.length || list.length > 40) return invalid('', '文件列表无效。');
+  if (!list.length || list.length > 64) return invalid('', '文件列表无效。');
   const files = [];
   const names = new Set();
   let total = 0;
   for (const item of list) {
     const rel = typeof item?.path === 'string' ? item.path.replace(/\\/g, '/') : '';
-    if (!/^(S5_DK\.BIN|MODS\/[A-Za-z0-9_.-]+)$/i.test(rel) || rel.endsWith('.') ||
-        /^MODS\/(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(rel) || names.has(rel.toLowerCase())) {
+    if (!/^(S5_DK\.BIN|(?:MODS|LUT)\/[A-Za-z0-9_.-]+)$/i.test(rel) || rel.endsWith('.') ||
+        /^(?:MODS|LUT)\/(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(rel) || names.has(rel.toLowerCase())) {
       return invalid(rel, '文件名无效或重复。');
     }
     names.add(rel.toLowerCase());
     const b64 = typeof item?.base64 === 'string' ? item.base64 : '';
-    if (b64.length > 2 * 1024 * 1024) return invalid(rel, '文件过大。');
+    if (b64.length > 4 * 1024 * 1024) return invalid(rel, '文件过大。');
     const buffer = Buffer.from(b64, 'base64');
     if (!buffer.length || buffer.toString('base64') !== b64) return invalid(rel, '源文件为空或编码无效。');
     total += buffer.length;
-    if (total > 4 * 1024 * 1024) return invalid(rel, '文件总大小超出限制。');
+    if (total > 16 * 1024 * 1024) return invalid(rel, '文件总大小超出限制。');
     files.push({ rel, buffer });
   }
   return { ok: true, files, total };

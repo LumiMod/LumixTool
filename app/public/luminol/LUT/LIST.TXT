@@ -1,0 +1,4 @@
+# Lumix DC-S5 SD LUT List (A:\LUT\LIST.TXT)
+# One LUT filename per line (.S5L / .VLT / .CUB / .CUBE)
+CINEWARM.VLT
+BW_HC.VLT

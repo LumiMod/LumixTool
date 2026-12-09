@@ -63,7 +63,7 @@ test('SD wizard distinguishes writing from read-only checks against the bundled 
   const { createServer } = await import('vite');
   const server = await createServer({ root, server: { middlewareMode: true, hmr: false } });
   try {
-    const { runCardAction } = await server.ssrLoadModule('/src/tools/sdext/SdExtensionWizard.jsx');
+    const { runCardAction, sanitizeSdLutFilename, buildLutListTxt } = await server.ssrLoadModule('/src/tools/sdext/SdExtensionWizard.jsx');
     const { translate, MESSAGES } = await server.ssrLoadModule('/src/i18n.jsx');
     t.mock.method(globalThis, 'fetch', async url => new Response(await readFile(path.join(root, 'public', url))));
     const success = (files, verifiedOnly) => ({
@@ -85,28 +85,69 @@ test('SD wizard distinguishes writing from read-only checks against the bundled 
         return success(files, true);
       },
     };
-    const check = (onVerifySd = callbacks.onVerifySd) => runCardAction('verify', 'reader', { ...callbacks, onVerifySd });
-    assert.deepEqual(await check(), { action: 'verify', count: 12, method: 'reader' });
+    const check = (onVerifySd = callbacks.onVerifySd, opts = {}) => runCardAction('verify', 'reader', { ...callbacks, onVerifySd, ...opts });
+    assert.deepEqual(await check(), { action: 'verify', count: 15, method: 'reader' });
     assert.equal(await check(() => ({ ok: true, canceled: true })), null);
     await assert.rejects(check(null), /wiz.failed/);
-    for (const incomplete of [{ verifiedOnly: undefined }, { verifiedOnly: false }, { bytes: 0 }, { files: 11 }]) {
+    for (const incomplete of [{ verifiedOnly: undefined }, { verifiedOnly: false }, { bytes: 0 }, { files: 14 }]) {
       await assert.rejects(check(files => ({ ...success(files, true), ...incomplete })), /wiz.card.checkFailed/);
     }
     await assert.rejects(check(() => ({ ok: false, code: 'SD_VERIFY', path: 'MODS/LIST.TXT' })),
       /MODS\/LIST\.TXT.*wiz.card.checkFailed/);
     assert.equal(writes, 0, 'checking never invokes the writer, even on failure');
-    const copy = onCopySd => runCardAction('copy', 'pcstorage', { ...callbacks, onCopySd });
-    assert.deepEqual(await copy(callbacks.onCopySd), { action: 'copy', count: 12, method: 'pcstorage' });
+    const copy = (onCopySd, opts = {}) => runCardAction('copy', 'pcstorage', { ...callbacks, onCopySd, ...opts });
+    assert.deepEqual(await copy(callbacks.onCopySd), { action: 'copy', count: 15, method: 'pcstorage' });
     await assert.rejects(copy(files => success(files, undefined)), /wiz.card.checkFailed/);
     for (const [code, key] of [['SD_SYNC', 'wiz.card.syncFailed'], ['SD_WRITE', 'wiz.s5.copyFailed']]) {
       await assert.rejects(copy(() => ({ ok: false, code, path: 'S5_DK.BIN' })),
         { message: 'S5_DK.BIN · ' + key });
     }
+
+    // Verify bundled LUTs + extra local LUT + LUT/LIST.TXT config generation and lutOnly mode
+    let capturedFiles = [];
+    const captureCopy = async (files, method) => {
+      capturedFiles = files;
+      return { ...success(files, false), files: files.map(f => f.path) };
+    };
+    const extraBytes = new TextEncoder().encode('LUT_3D_SIZE 2\n0 0 0\n');
+    const withExtra = await copy(captureCopy, {
+      extraLuts: [{ name: 'MY_FILM.CUBE', bytes: extraBytes }],
+    });
+    assert.deepEqual(withExtra, { action: 'copy', count: 16, method: 'pcstorage' });
+    assert.ok(capturedFiles.some(f => f.path === 'LUT/CINEWARM.VLT'));
+    assert.ok(capturedFiles.some(f => f.path === 'LUT/BW_HC.VLT'));
+    assert.ok(capturedFiles.some(f => f.path === 'LUT/MY_FILM.CUBE'));
+    const listEntry = capturedFiles.find(f => f.path === 'LUT/LIST.TXT');
+    assert.ok(listEntry, 'LUT/LIST.TXT must be generated');
+    const listText = Buffer.from(listEntry.base64, 'base64').toString('utf8');
+    assert.ok(listText.includes('CINEWARM.VLT\nBW_HC.VLT\nMY_FILM.CUBE\n'));
+
+    const lutOnlyRes = await copy(captureCopy, {
+      lutOnly: true,
+      extraLuts: [{ name: 'MY_FILM.CUBE', bytes: extraBytes }],
+    });
+    assert.deepEqual(lutOnlyRes, { action: 'copy', count: 4, method: 'pcstorage' });
+    assert.deepEqual(
+      capturedFiles.map(f => f.path),
+      ['LUT/CINEWARM.VLT', 'LUT/BW_HC.VLT', 'LUT/MY_FILM.CUBE', 'LUT/LIST.TXT'],
+    );
+
+    // Sanitizer & LUT manifest helper checks
+    const used = new Set(['cinewarm.vlt']);
+    assert.equal(sanitizeSdLutFilename('富士 胶片.cube', used), 'LUT.CUBE');
+    assert.equal(sanitizeSdLutFilename('CON.cube', used), 'LUT.CUBE');
+    assert.equal(sanitizeSdLutFilename('cinewarm.vlt', used), 'CINEWARM_2.VLT');
+    assert.equal(sanitizeSdLutFilename('readme.txt', used), null);
+    assert.ok(buildLutListTxt(['A.VLT', 'a.vlt', 'B.CUBE']).endsWith('A.VLT\nB.CUBE\n'));
+
     for (const lang of ['zh', 'en', 'ja']) {
       for (const key of ['written', 'checked', 'previous']) {
-        assert.ok(translate(lang, 'wiz.card.' + key, { count: 12 }).includes('12'));
+        assert.ok(translate(lang, 'wiz.card.' + key, { count: 15 }).includes('15'));
       }
-      for (const key of ['ejectCamera', 'ejectCard', 'androidEject', 'pcStep4', 'readerStep3', 'checkOnly', 'recheck', 'syncFailed']) {
+      for (const key of [
+        'ejectCamera', 'ejectCard', 'androidEject', 'pcStep4', 'readerStep3', 'checkOnly', 'recheck', 'syncFailed',
+        'writeLuts', 'copyLutsOnly', 'lutOnlyTitle', 'scopeAll', 'scopeLut', 'lutTitle', 'lutHint', 'lutBuiltIn', 'lutAdd',
+      ]) {
         assert.ok(MESSAGES[lang]['wiz.card.' + key], lang + ' ' + key);
       }
     }

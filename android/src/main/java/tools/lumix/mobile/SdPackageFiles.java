@@ -17,7 +17,7 @@ import java.util.Set;
 
 /** Opaque file copy and read-only verification. Paths are relative to the selected tree. */
 final class SdPackageFiles {
-    private static final int MAX_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_BYTES = 3 * 1024 * 1024;
 
     static final class OpenedFile {
         final InputStream stream;
@@ -77,13 +77,13 @@ final class SdPackageFiles {
         String path = "";
         try {
             JSONArray list = new JSONArray(json);
-            if (list.length() == 0 || list.length() > 40) throw new IOException("文件列表无效。");
+            if (list.length() == 0 || list.length() > 64) throw new IOException("文件列表无效。");
             for (int i = 0; i < list.length(); ++i) {
                 path = "";
                 JSONObject file = list.getJSONObject(i);
                 path = file.getString("path").replace('\\', '/');
                 if ("S5_DK.BIN".equalsIgnoreCase(path)) path = "S5_DK.BIN";
-                else if (!path.matches("MODS/[A-Za-z0-9_.-]{1,64}") || path.endsWith(".")) {
+                else if (!path.matches("(?:MODS|LUT)/[A-Za-z0-9_.-]{1,64}") || path.endsWith(".")) {
                     throw new IOException("文件名无效。");
                 }
                 if (!paths.add(path.toLowerCase(Locale.ROOT))) throw new IOException("重复的文件名。");

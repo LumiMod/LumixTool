@@ -3,7 +3,7 @@ import {
   Progress, Space, Spin, Steps, Tag, Typography,
 } from 'antd';
 import {
-  CheckCircleFilled, CheckCircleOutlined, CloseCircleOutlined, CloseOutlined, DownOutlined, FileProtectOutlined,
+  BgColorsOutlined, CheckCircleFilled, CheckCircleOutlined, CloseCircleOutlined, CloseOutlined, DownOutlined, FileProtectOutlined,
   FolderOpenOutlined, InfoCircleOutlined, QuestionCircleOutlined, ReloadOutlined,
   SafetyCertificateOutlined, SaveOutlined, ThunderboltOutlined, UndoOutlined, UnlockOutlined, UpOutlined, UsbOutlined, WarningOutlined,
 } from '@ant-design/icons';
@@ -131,7 +131,7 @@ export default function FirmwareUpdate({
 }
 
 function DesktopFirmwareUpdate({ device, navigate }) {
-  const [prepareSd, setPrepareSd] = useState(false);
+  const [prepareSd, setPrepareSd] = useState(null); // null | 'all' | 'lut'
   const { lang, t } = useI18n();
   const { api, device: cameraInfo = {}, busy, progress, locked, checking, env } = device || {};
 
@@ -844,10 +844,14 @@ function DesktopFirmwareUpdate({ device, navigate }) {
       extra={<span id="fwLuminolState">{lumStatusTag}</span>}
     >
       <Paragraph type="secondary" style={{ marginTop: 0 }}>{t('fw.lumDesc')}</Paragraph>
-      <Button icon={<FolderOpenOutlined />} disabled={actionDisabled || lumIsStaged}
-        onClick={() => setPrepareSd(true)}>{t('wiz.card.prepareFirst')}</Button>
-      {prepareSd && <SdExtensionWizard device={cameraInfo} initialStep={4} prepareOnly
-        onClose={() => setPrepareSd(false)}
+      <Space wrap style={{ marginBottom: 12 }}>
+        <Button icon={<FolderOpenOutlined />} disabled={actionDisabled || lumIsStaged}
+          onClick={() => setPrepareSd('all')}>{t('wiz.card.prepareFirst')}</Button>
+        <Button icon={<BgColorsOutlined />} disabled={actionDisabled || lumIsStaged}
+          onClick={() => setPrepareSd('lut')}>{t('wiz.card.copyLutsOnly')}</Button>
+      </Space>
+      {prepareSd && <SdExtensionWizard device={cameraInfo} initialStep={4} prepareOnly initialLutOnly={prepareSd === 'lut'}
+        onClose={() => setPrepareSd(null)}
         onCopySd={(files, cardMethod) => api.copySdPackage({ files, cardMethod })}
         onVerifySd={(files, cardMethod) => api.verifySdPackage({ files, cardMethod })} />}
 

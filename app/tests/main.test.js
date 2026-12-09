@@ -321,6 +321,26 @@ test('preload sends the SD verification request to a separate channel', () => {
   assert.deepEqual(api.saveOfficialRestore(restore), ['save-official-restore', restore]);
 });
 
+test('SD copy and verification accept LUT/ files and LUT/LIST.TXT while rejecting invalid LUT paths', async t => {
+  const { root, copy, verify } = await sdFixture(t);
+  const lutFiles = [
+    sdFile('LUT/CINEWARM.VLT', '#VLT\n'),
+    sdFile('LUT/LIST.TXT', 'CINEWARM.VLT\n'),
+  ];
+  const written = await copy(lutFiles);
+  assert.equal(written.ok, true);
+  assert.deepEqual([...written.files], ['LUT/CINEWARM.VLT', 'LUT/LIST.TXT']);
+  assert.equal(await fs.promises.readFile(path.join(root, 'LUT/LIST.TXT'), 'utf8'), 'CINEWARM.VLT\n');
+  const verified = await verify(lutFiles);
+  assert.equal(verified.ok, true);
+  assert.equal(verified.verifiedOnly, true);
+  for (const bad of ['LUT/../evil.vlt', 'LUT/CON.VLT', 'LUT/bad.']) {
+    const res = await copy([sdFile(bad, 'x')]);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'SD_VERIFY');
+  }
+});
+
 test('official restore IPC rejects unrelated camera models before opening a picker', async () => {
   const { handlers, calls } = await launch();
   for (const action of ['get', 'fetch', 'save']) {

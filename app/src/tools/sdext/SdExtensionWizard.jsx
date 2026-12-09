@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  CheckCircleFilled, FolderOpenOutlined, LoadingOutlined,
-  SafetyCertificateOutlined, UndoOutlined, UsbOutlined, WarningOutlined,
+  BgColorsOutlined, CheckCircleFilled, CloseOutlined, FolderOpenOutlined, LoadingOutlined,
+  PlusOutlined, SafetyCertificateOutlined, UndoOutlined, UsbOutlined, WarningOutlined,
 } from '@ant-design/icons';
 import Wizard, { Modal, ResultBar } from '../../components/wizard/Wizard';
 import MenuGuideArt from '../../components/wizard/MenuGuideArt';
@@ -27,6 +27,7 @@ export default function SdExtensionWizard({
   initialMode = 'install',
   initialCardMethod = 'auto',
   prepareOnly = false,
+  initialLutOnly = false,
   backHandlerRef,
 }) {
   const { t } = useI18n();
@@ -45,6 +46,10 @@ export default function SdExtensionWizard({
   const [prepareFirst, setPrepareFirst] = useState(prepareOnly);
   const [cardMethod, setCardMethod] = useState(initialCardMethod === 'reader' ? 'reader' : 'pcstorage');
   const [cardOnly, setCardOnly] = useState(false);
+  const [lutOnly, setLutOnly] = useState(initialLutOnly);
+  const [extraLuts, setExtraLuts] = useState([]);
+  const [lutPickError, setLutPickError] = useState('');
+  const lutInputRef = useRef(null);
   const [lastRamOnly, setLastRamOnly] = useState(false);
   const [deferred, setDeferred] = useState(false);
   const [confirmation, setConfirmation] = useState(null);
@@ -163,12 +168,57 @@ export default function SdExtensionWizard({
     }
   }
 
+  async function handlePickLuts(fileList) {
+    if (!fileList?.length || sdBusy) return;
+    setLutPickError('');
+    const used = new Set([
+      ...BUNDLED_LUT_FILES.map(item => item.name.toLowerCase()),
+      ...extraLuts.map(item => item.name.toLowerCase()),
+    ]);
+    const added = [];
+    let skipped = 0;
+    let tooLarge = 0;
+    for (const file of Array.from(fileList)) {
+      if (!file || typeof file.name !== 'string') { skipped++; continue; }
+      const sanitized = sanitizeSdLutFilename(file.name, used);
+      if (!sanitized) { skipped++; continue; }
+      if (!file.size || file.size > MAX_SD_LUT_BYTES) { tooLarge++; continue; }
+      const buf = new Uint8Array(await file.arrayBuffer());
+      if (!buf.length || buf.length > MAX_SD_LUT_BYTES) { tooLarge++; continue; }
+      used.add(sanitized.toLowerCase());
+      added.push({
+        id: `${sanitized}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        originalName: file.name,
+        name: sanitized,
+        size: buf.length,
+        bytes: buf,
+      });
+    }
+    if (added.length) {
+      setExtraLuts(prev => [...prev, ...added]);
+    }
+    if (tooLarge > 0) {
+      setLutPickError(t('wiz.card.lutTooLarge'));
+    } else if (skipped > 0) {
+      setLutPickError(t('wiz.card.lutInvalid'));
+    }
+  }
+
+  function removeExtraLut(id) {
+    setExtraLuts(prev => prev.filter(item => item.id !== id));
+    setLutPickError('');
+  }
+
   async function checkCard(action) {
     if (sdBusy) return;
     setSdError('');
     setSdAction(action);
     try {
-      const result = await runCardAction(action, cardMethod === 'pcstorage' ? 'pcstorage' : 'reader', { onCopySd, onVerifySd, t });
+      const result = await runCardAction(
+        action,
+        cardMethod === 'pcstorage' ? 'pcstorage' : 'reader',
+        { onCopySd, onVerifySd, t, extraLuts, lutOnly },
+      );
       if (!result) return;
       setSdResult(result);
       setDeferred(false);
@@ -221,13 +271,14 @@ export default function SdExtensionWizard({
   function finishPreparation() {
     if (prepareOnly) { onClose?.(); return; }
     setPrepareFirst(false);
+    setLutOnly(false);
     setSdResult(result => result && { ...result, action: 'previous' });
     setSdError('');
     setStep(1);
   }
 
   const prepareButton = <button type="button" className="wiz-secondary"
-    onClick={() => { setPrepareFirst(true); setStep(4); }}>{t('wiz.card.prepareFirst')}</button>;
+    onClick={() => { setPrepareFirst(true); setLutOnly(false); setStep(4); }}>{t('wiz.card.prepareFirst')}</button>;
   const checkButton = <button type="button" className="wiz-secondary" disabled={sdBusy || !onVerifySd}
     onClick={() => checkCard('verify')}>
     {sdAction === 'verify' && <LoadingOutlined spin />}
@@ -290,8 +341,11 @@ export default function SdExtensionWizard({
       if (flashInstalled) {
         return <StepFrame title={t('wiz.s1.flashTitle')} desc={t('wiz.s1.flashDesc')}>
           <div className="wiz-foot">
-            <button type="button" className="wiz-primary" onClick={() => { setCardOnly(true); setStep(4); }}>
+            <button type="button" className="wiz-primary" onClick={() => { setCardOnly(true); setLutOnly(false); setStep(4); }}>
               <FolderOpenOutlined />{t('wiz.card.title')}
+            </button>
+            <button type="button" className="wiz-secondary" onClick={() => { setCardOnly(true); setLutOnly(true); setStep(4); }}>
+              <BgColorsOutlined />{t('wiz.card.copyLutsOnly')}
             </button>
             <button type="button" className="wiz-secondary" onClick={() => startMode('uninstall')}>
               <UndoOutlined />{t('wiz.s1.uninstall')}
@@ -306,6 +360,9 @@ export default function SdExtensionWizard({
         return <StepFrame title={t(ramLoaded ? 'wiz.s1.stateRamActive' : 'wiz.s1.stateRamStaged')} desc={t('wiz.s1.ramDesc')}>
           <div className="wiz-foot">
             <button type="button" className="wiz-primary" onClick={() => startMode('install')}>{t('wiz.s1.upgradeToFlash')}</button>
+            <button type="button" className="wiz-secondary" onClick={() => { setPrepareFirst(true); setLutOnly(true); setStep(4); }}>
+              <BgColorsOutlined />{t('wiz.card.copyLutsOnly')}
+            </button>
             <button type="button" className="wiz-secondary" onClick={() => onSetRam?.(false)}>{t('wiz.s1.restoreRam')}</button>
             {prepareButton}
           </div>
@@ -395,8 +452,19 @@ export default function SdExtensionWizard({
       </StepFrame>;
     }
     if (step === 4) {
-      return <StepFrame title={t('wiz.card.title')}>
+      const canToggleScope = prepareFirst || cardOnly;
+      return <StepFrame title={t(lutOnly ? 'wiz.card.lutOnlyTitle' : 'wiz.card.title')}>
         {bodyStatus}
+        {canToggleScope && <div className="card-method" role="group" aria-label={t('wiz.card.scopeLabel')}>
+          <button type="button" aria-pressed={!lutOnly} disabled={sdBusy} onClick={() => setLutOnly(false)}>
+            <strong>{t('wiz.card.scopeAll')}</strong>
+            <small>{t('wiz.card.scopeAllSub')}</small>
+          </button>
+          <button type="button" aria-pressed={lutOnly} disabled={sdBusy} onClick={() => setLutOnly(true)}>
+            <strong>{t('wiz.card.scopeLut')}</strong>
+            <small>{t('wiz.card.scopeLutSub')}</small>
+          </button>
+        </div>}
         <div className="card-method" role="group" aria-label={t('wiz.card.methodLabel')}>
           <button type="button" aria-pressed={pc} disabled={sdBusy || ramOnly} onClick={() => setCardMethod('pcstorage')}>
             <strong>{t('wiz.card.methodPc')}</strong>
@@ -425,6 +493,55 @@ export default function SdExtensionWizard({
             <li>{t(persistent ? 'wiz.s3.ejectWait' : ramOnly ? 'wiz.card.eject' : 'wiz.card.readerStep3')}</li>
           </ol>}
         </div>
+        <div className="wiz-card">
+          <div className="wiz-card__head">
+            <strong><BgColorsOutlined /> {t('wiz.card.lutTitle')}</strong>
+            <span className="wiz-chip">LUT/LIST.TXT</span>
+          </div>
+          <p className="sd-lut-card__desc">{t('wiz.card.lutHint')}</p>
+          <ul className="sd-lut-list">
+            {BUNDLED_LUT_FILES.map(item => (
+              <li key={item.name} className="sd-lut-row">
+                <span className="sd-lut-row__name">LUT/{item.name}</span>
+                <span className="sd-lut-row__meta"><CheckCircleFilled /> {t('wiz.card.lutBuiltIn')}</span>
+              </li>
+            ))}
+            {extraLuts.map(item => (
+              <li key={item.id} className="sd-lut-row">
+                <span className="sd-lut-row__name">LUT/{item.name}</span>
+                <span className="sd-lut-row__meta">
+                  <span>{Math.max(1, Math.round(item.size / 1024))} KB</span>
+                  <button
+                    type="button"
+                    className="sd-lut-remove"
+                    disabled={sdBusy}
+                    aria-label={t('wiz.card.lutRemove')}
+                    onClick={() => removeExtraLut(item.id)}
+                  >
+                    <CloseOutlined />
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <input
+            ref={lutInputRef}
+            type="file"
+            accept=".cube,.cub,.vlt,.s5l,.CUBE,.CUB,.VLT,.S5L"
+            multiple
+            hidden
+            onChange={event => { handlePickLuts(event.target.files); event.target.value = ''; }}
+          />
+          <button
+            type="button"
+            className="wiz-secondary sd-lut-pick"
+            disabled={sdBusy}
+            onClick={() => lutInputRef.current?.click()}
+          >
+            <PlusOutlined />{t('wiz.card.lutAdd')}
+          </button>
+          {lutPickError && <ResultBar tone="warn" icon={<WarningOutlined />}>{lutPickError}</ResultBar>}
+        </div>
         {ramOnly && <ResultBar tone="warn" title={t('wiz.card.ramWarnTitle')} icon={<WarningOutlined />}>
           {t('wiz.card.ramWarn')}
         </ResultBar>}
@@ -432,7 +549,7 @@ export default function SdExtensionWizard({
           {sdError && <ResultBar tone="error" title={t('wiz.failed')} icon={<WarningOutlined />}>{sdError}</ResultBar>}
           <button type="button" className="wiz-primary" disabled={sdBusy} onClick={() => checkCard('copy')}>
             {sdAction === 'copy' ? <LoadingOutlined spin /> : <FolderOpenOutlined />}
-            {t(sdAction === 'copy' ? 'wiz.s5.copying' : 'wiz.card.write')}
+            {t(sdAction === 'copy' ? 'wiz.s5.copying' : lutOnly ? 'wiz.card.writeLuts' : 'wiz.card.write')}
           </button>
           {prepareFirst ? checkButton : <div className="sd-card-alternatives">{checkButton}
           <button type="button" className="wiz-link" disabled={sdBusy}
@@ -582,6 +699,49 @@ const SD_FILES = [
   { path: 'MODS/neontst.s5p', url: './luminol/MODS/neontst.s5p' },
 ];
 
+export const BUNDLED_LUT_FILES = [
+  { name: 'CINEWARM.VLT', path: 'LUT/CINEWARM.VLT', url: './luminol/LUT/CINEWARM.VLT' },
+  { name: 'BW_HC.VLT', path: 'LUT/BW_HC.VLT', url: './luminol/LUT/BW_HC.VLT' },
+];
+
+const MAX_SD_LUT_BYTES = 3 * 1024 * 1024;
+const RESERVED_DOS_NAME = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+
+export function sanitizeSdLutFilename(rawName, existingLower = new Set()) {
+  const match = String(rawName || '').trim().match(/^(.*?)(\.(?:cube|cub|vlt|s5l))$/i);
+  if (!match) return null;
+  const ext = match[2].toUpperCase();
+  let stem = match[1]
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[_.-]+|[_.-]+$/g, '')
+    .slice(0, 48);
+  if (!stem || RESERVED_DOS_NAME.test(stem)) stem = 'LUT';
+  let candidate = `${stem}${ext}`;
+  let idx = 2;
+  while (existingLower.has(candidate.toLowerCase())) {
+    const suffix = `_${idx++}`;
+    candidate = `${stem.slice(0, Math.max(1, 48 - suffix.length))}${suffix}${ext}`;
+  }
+  return candidate;
+}
+
+export function buildLutListTxt(lutNames = []) {
+  const lines = [
+    '# Lumix DC-S5 SD LUT List (A:\\LUT\\LIST.TXT)',
+    '# One LUT filename per line (.S5L / .VLT / .CUB / .CUBE)',
+  ];
+  const seen = new Set();
+  for (const raw of lutNames) {
+    const name = String(raw || '').trim();
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    lines.push(name);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
 function toBase64(bytes) {
   let binary = '';
   const chunk = 0x8000;
@@ -591,24 +751,50 @@ function toBase64(bytes) {
   return btoa(binary);
 }
 
-async function loadSdPackage() {
+export async function loadSdPackage({ extraLuts = [], lutOnly = false } = {}) {
   const files = [];
   let bytes = 0;
-  for (const item of SD_FILES) {
+  if (!lutOnly) {
+    for (const item of SD_FILES) {
+      const response = await fetch(item.url, { cache: 'no-store' });
+      if (!response.ok) throw new Error(`${item.path}: HTTP ${response.status}`);
+      const buffer = new Uint8Array(await response.arrayBuffer());
+      if (!buffer.length) throw new Error(`${item.path} (0 B)`);
+      bytes += buffer.length;
+      files.push({ path: item.path, base64: toBase64(buffer) });
+    }
+  }
+  const lutNames = [];
+  const usedLutNames = new Set();
+  for (const item of BUNDLED_LUT_FILES) {
     const response = await fetch(item.url, { cache: 'no-store' });
     if (!response.ok) throw new Error(`${item.path}: HTTP ${response.status}`);
     const buffer = new Uint8Array(await response.arrayBuffer());
     if (!buffer.length) throw new Error(`${item.path} (0 B)`);
     bytes += buffer.length;
+    lutNames.push(item.name);
+    usedLutNames.add(item.name.toLowerCase());
     files.push({ path: item.path, base64: toBase64(buffer) });
   }
-  return { files, bytes };
+  for (const extra of Array.isArray(extraLuts) ? extraLuts : []) {
+    if (!extra?.bytes?.length) continue;
+    const safeName = sanitizeSdLutFilename(extra.name || extra.originalName, usedLutNames);
+    if (!safeName) continue;
+    usedLutNames.add(safeName.toLowerCase());
+    lutNames.push(safeName);
+    bytes += extra.bytes.length;
+    files.push({ path: `LUT/${safeName}`, base64: toBase64(extra.bytes) });
+  }
+  const listBuf = new TextEncoder().encode(buildLutListTxt(lutNames));
+  bytes += listBuf.length;
+  files.push({ path: 'LUT/LIST.TXT', base64: toBase64(listBuf) });
+  return { files, bytes, lutCount: lutNames.length };
 }
 
-export async function runCardAction(action, method, { onCopySd, onVerifySd, t }) {
+export async function runCardAction(action, method, { onCopySd, onVerifySd, t, extraLuts = [], lutOnly = false }) {
   const run = action === 'copy' ? onCopySd : action === 'verify' ? onVerifySd : undefined;
   if (!run) throw new Error(t('wiz.failed'));
-  const { files, bytes } = await loadSdPackage();
+  const { files, bytes } = await loadSdPackage({ extraLuts, lutOnly });
   const res = await run(files, method);
   if (res?.canceled) return null;
   if (res?.ok !== true) {

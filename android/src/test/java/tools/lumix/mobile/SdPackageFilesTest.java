@@ -124,10 +124,21 @@ public class SdPackageFilesTest {
             list.getJSONObject(1).put("base64", invalid);
             fails("SD_WRITE", B, () -> copy(list.toString()));
         }
-        for (String bad : new String[]{"MODS/..", "MODS/../oops", "MODS/SAMPLE.txt"}) {
+        for (String bad : new String[]{"MODS/..", "MODS/../oops", "MODS/SAMPLE.txt", "LUT/..", "LUT/../oops"}) {
             fails("SD_WRITE", bad, () -> copy(files(A, bad)));
         }
         assertEquals("", events);
+    }
+
+    @Test public void acceptsLutFilesAndManifest() throws Exception {
+        String lutFile = "LUT/CINEWARM.VLT";
+        String lutList = "LUT/LIST.TXT";
+        JSONObject copied = copy(files(lutFile, lutList));
+        assertTrue(copied.getBoolean("ok"));
+        assertEquals(2, copied.getInt("files"));
+        JSONObject verified = verify(files(lutFile, lutList));
+        assertTrue(verified.getBoolean("ok"));
+        assertTrue(verified.getBoolean("verifiedOnly"));
     }
 
     @Test public void syncErrorStopsBeforeNextFileAndCloses() {

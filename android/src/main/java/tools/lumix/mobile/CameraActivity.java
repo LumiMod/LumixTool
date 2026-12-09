@@ -490,7 +490,7 @@ public final class CameraActivity extends Activity {
             try {
                 JSONObject args = parsePayload(payloadJson);
                 JSONArray files = args.optJSONArray("files");
-                if (files == null || files.length() == 0 || files.length() > 40) {
+                if (files == null || files.length() == 0 || files.length() > 64) {
                     throw new IllegalArgumentException("文件列表无效。");
                 }
                 final String filesJson = files.toString();
