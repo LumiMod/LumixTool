@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('api', {
   saveOfficialRestore: options => ipcRenderer.invoke('save-official-restore', options),
   copySdPackage: options => ipcRenderer.invoke('copy-sd-package', options),
   verifySdPackage: options => ipcRenderer.invoke('verify-sd-package', options),
+  listLuminolReleases: options => ipcRenderer.invoke('list-luminol-releases', options),
+  fetchLuminolRelease: options => ipcRenderer.invoke('fetch-luminol-release', options),
   status: () => ipcRenderer.invoke('status'),
   driverStatus: () => ipcRenderer.invoke('driver-status'),
   installDriver: () => ipcRenderer.invoke('driver-install'),

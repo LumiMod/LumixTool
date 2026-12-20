@@ -485,6 +485,31 @@ public final class CameraActivity extends Activity {
             return;
         }
 
+        if ("listLuminolReleases".equals(method) || "fetchLuminolRelease".equals(method)) {
+            final boolean isFetch = "fetchLuminolRelease".equals(method);
+            new Thread(() -> {
+                JSONObject res;
+                try {
+                    JSONObject args = parsePayload(payloadJson);
+                    String source = args.optString("source", "github");
+                    String repo = args.optString("repo", "");
+                    if (isFetch) {
+                        String tag = args.optString("tag", "");
+                        JSONObject releaseObj = args.optJSONObject("release");
+                        res = LuminolReleases.fetchRelease(source, repo, tag, releaseObj, getCacheDir());
+                    } else {
+                        res = LuminolReleases.listReleases(source, repo);
+                    }
+                } catch (Exception e) {
+                    res = new JSONObject();
+                    putError(res, e);
+                }
+                final JSONObject out = res;
+                runOnUiThread(() -> web.resolve(requestId, out));
+            }, "luminol-release").start();
+            return;
+        }
+
         if ("copySdPackage".equals(method) || "verifySdPackage".equals(method)) {
             final boolean verifyOnly = "verifySdPackage".equals(method);
             try {

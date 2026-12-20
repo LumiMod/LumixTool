@@ -2,7 +2,7 @@ import { useAudioPreview } from './hooks/useAudioPreview';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ConfigProvider } from 'antd';
 import {
-  ArrowLeftOutlined, BgColorsOutlined, CameraOutlined, CheckCircleFilled, UploadOutlined,
+  ArrowLeftOutlined, BgColorsOutlined, CameraOutlined, CheckCircleFilled, CloudDownloadOutlined, UploadOutlined,
   DatabaseOutlined, DownOutlined, DownloadOutlined, EditOutlined, ExpandOutlined, ExportOutlined, FolderOpenOutlined,
   GithubOutlined, GlobalOutlined, LockOutlined, PauseOutlined, PlayCircleOutlined,
   ReloadOutlined, RightOutlined, SafetyCertificateOutlined, ScanOutlined, SettingOutlined,
@@ -71,6 +71,7 @@ function MobileAppShell() {
     lut: t(lutView === 'guide' ? 'lut.guideTitle' : lutView === 'transfer' ? 'lut.transferTitle' : 'mobile.home.lutTitle'),
     formats: t('mobile.home.formatsTitle'),
     audio: t('mobile.home.audioTitle'),
+    luminol: t('mobile.home.luminolTitle'),
     sdext: t('mobile.home.sdextTitle'),
     firmware: t('mobile.home.firmwareTitle'),
     memory: t('mobile.home.memoryTitle'),
@@ -112,7 +113,7 @@ function MobileAppShell() {
         return true;
       }
       if (pageRef.current === 'restore' && restoreBack.current) { restoreBack.current(); return true; }
-      if (pageRef.current === 'sdext' && sdBack.current) { sdBack.current(); return true; }
+      if ((pageRef.current === 'sdext' || pageRef.current === 'luminol') && sdBack.current) { sdBack.current(); return true; }
       if (pageRef.current) {
         goBack();
         return true;
@@ -244,6 +245,20 @@ function MobileAppShell() {
       return window.api.verifySdPackage({ files, cardMethod });
     }
     return invokeNative('verifySdPackage', { files });
+  }, []);
+
+  const listLuminolReleases = useCallback(options => {
+    if (typeof window !== 'undefined' && typeof window.api?.listLuminolReleases === 'function') {
+      return window.api.listLuminolReleases(options);
+    }
+    return invokeNative('listLuminolReleases', options || {});
+  }, []);
+
+  const fetchLuminolRelease = useCallback(options => {
+    if (typeof window !== 'undefined' && typeof window.api?.fetchLuminolRelease === 'function') {
+      return window.api.fetchLuminolRelease(options);
+    }
+    return invokeNative('fetchLuminolRelease', options || {});
   }, []);
 
   useEffect(() => {
@@ -526,9 +541,38 @@ function MobileAppShell() {
             </div>
           </div>
 
-          <section className="home-section" aria-labelledby="homeSafeTitle">
+          <section className="home-section" aria-labelledby="homePrimaryTitle">
             <header className="home-section__head">
-              <h2 id="homeSafeTitle">{t('mobile.home.shooting')}</h2>
+              <h2 id="homePrimaryTitle">{t('mobile.home.primary')}</h2>
+            </header>
+            <div className="menu-card">
+              <MenuEntry
+                id="luminol"
+                icon={<CloudDownloadOutlined />}
+                title={t('mobile.home.luminolTitle')}
+                desc={t('mobile.home.luminolSub')}
+                openTool={openTool}
+              />
+              <MenuEntry
+                id="sdext"
+                icon={<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
+                  <path d="M6 3h9l4 4v14H5V4zM8 4v5m3-5v5m3-5v5" />
+                </svg>}
+                title={t('mobile.home.sdextTitle')}
+                desc={t('mobile.home.sdextSub')}
+                badge={device?.unlock?.permanentLuminol
+                  ? t('mobile.home.sdextOn')
+                  : device?.unlock?.ramLuminolState === 'active'
+                    ? t('mobile.home.sdextRunning')
+                    : null}
+                openTool={openTool}
+              />
+            </div>
+          </section>
+
+          <section className="home-section" aria-labelledby="homeExperienceTitle">
+            <header className="home-section__head">
+              <h2 id="homeExperienceTitle">{t('mobile.home.experience')}</h2>
             </header>
             <div className="menu-card">
               {cameraModel.mobileTools.includes('lut') && <MenuEntry
@@ -552,27 +596,6 @@ function MobileAppShell() {
                 badge={live.length ? t('mobile.home.audioBadge', { count: live.length }) : null}
                 openTool={openTool}
               />}
-            </div>
-          </section>
-
-          <section className="home-section" aria-labelledby="homeRiskTitle">
-            <header className="home-section__head">
-              <h2 id="homeRiskTitle">{t('mobile.home.maintenance')}</h2>
-            </header>
-            <div className="menu-card">
-              <MenuEntry
-                id="sdext"
-                icon={<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
-                  <path d="M6 3h9l4 4v14H5V4zM8 4v5m3-5v5m3-5v5" />
-                </svg>}
-                title={t('mobile.home.sdextTitle')}
-                badge={device?.unlock?.permanentLuminol
-                  ? t('mobile.home.sdextOn')
-                  : device?.unlock?.ramLuminolState === 'active'
-                    ? t('mobile.home.sdextRunning')
-                    : null}
-                openTool={openTool}
-              />
               {cameraModel.mobileTools.includes('firmware') && <MenuEntry
                 id="firmware"
                 icon={<SafetyCertificateOutlined />}
@@ -748,8 +771,9 @@ function MobileAppShell() {
           onExportMemory={version => invokeNative('exportMemory', { version })}
         />}
 
-        {/* 一键SD扩展 · 全屏引导 */}
-        {page === 'sdext' && <SdExtensionWizard
+        {/* 一键刷入 Luminol / 一键SD扩展解锁 · 全屏引导 */}
+        {(page === 'sdext' || page === 'luminol') && <SdExtensionWizard
+          key={page}
           device={device}
           checking={checking}
           busy={!!busyLabel}
@@ -763,7 +787,10 @@ function MobileAppShell() {
           onCancel={sdCancel}
           onCopySd={copySdPackage}
           onVerifySd={verifySdPackage}
-          initialStep={previewNav?.page === 'sdext' ? previewNav.step : 1}
+          onListReleases={listLuminolReleases}
+          onFetchRelease={fetchLuminolRelease}
+          prepareOnly={page === 'luminol'}
+          initialStep={page === 'luminol' ? 4 : (previewNav?.page === 'sdext' ? previewNav.step : 1)}
           initialCardMethod={previewNav?.page === 'sdext' ? previewNav.card : 'auto'}
           backHandlerRef={sdBack}
         />}
@@ -1106,7 +1133,7 @@ function resetCameraPreview(event) {
   for (const prop of ['--camera-yaw', '--camera-pitch', '--lens-offset']) style.removeProperty(prop);
 }
 
-function MenuEntry({ id, icon, title, badge, openTool }) {
+function MenuEntry({ id, icon, title, desc, badge, openTool }) {
   return <button id={'tool-' + id} className="menu-item" onClick={() => openTool(id)}>
     <span className="menu-icon" aria-hidden="true">{icon}</span>
     <span className="menu-copy">
@@ -1114,6 +1141,7 @@ function MenuEntry({ id, icon, title, badge, openTool }) {
         <strong>{title}</strong>
         {badge && <em className="menu-badge">{badge}</em>}
       </span>
+      {desc && <small className="menu-copy__desc">{desc}</small>}
     </span>
     <RightOutlined className="menu-arrow" aria-hidden="true" />
   </button>;

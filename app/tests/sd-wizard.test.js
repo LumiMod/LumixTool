@@ -86,17 +86,17 @@ test('SD wizard distinguishes writing from read-only checks against the bundled 
       },
     };
     const check = (onVerifySd = callbacks.onVerifySd, opts = {}) => runCardAction('verify', 'reader', { ...callbacks, onVerifySd, ...opts });
-    assert.deepEqual(await check(), { action: 'verify', count: 15, method: 'reader' });
+    assert.deepEqual(await check(), { action: 'verify', count: 7, method: 'reader' });
     assert.equal(await check(() => ({ ok: true, canceled: true })), null);
     await assert.rejects(check(null), /wiz.failed/);
-    for (const incomplete of [{ verifiedOnly: undefined }, { verifiedOnly: false }, { bytes: 0 }, { files: 14 }]) {
+    for (const incomplete of [{ verifiedOnly: undefined }, { verifiedOnly: false }, { bytes: 0 }, { files: 6 }]) {
       await assert.rejects(check(files => ({ ...success(files, true), ...incomplete })), /wiz.card.checkFailed/);
     }
     await assert.rejects(check(() => ({ ok: false, code: 'SD_VERIFY', path: 'MODS/LIST.TXT' })),
       /MODS\/LIST\.TXT.*wiz.card.checkFailed/);
     assert.equal(writes, 0, 'checking never invokes the writer, even on failure');
     const copy = (onCopySd, opts = {}) => runCardAction('copy', 'pcstorage', { ...callbacks, onCopySd, ...opts });
-    assert.deepEqual(await copy(callbacks.onCopySd), { action: 'copy', count: 15, method: 'pcstorage' });
+    assert.deepEqual(await copy(callbacks.onCopySd), { action: 'copy', count: 7, method: 'pcstorage' });
     await assert.rejects(copy(files => success(files, undefined)), /wiz.card.checkFailed/);
     for (const [code, key] of [['SD_SYNC', 'wiz.card.syncFailed'], ['SD_WRITE', 'wiz.s5.copyFailed']]) {
       await assert.rejects(copy(() => ({ ok: false, code, path: 'S5_DK.BIN' })),
@@ -113,7 +113,14 @@ test('SD wizard distinguishes writing from read-only checks against the bundled 
     const withExtra = await copy(captureCopy, {
       extraLuts: [{ name: 'MY_FILM.CUBE', bytes: extraBytes }],
     });
-    assert.deepEqual(withExtra, { action: 'copy', count: 16, method: 'pcstorage' });
+    assert.deepEqual(withExtra, { action: 'copy', count: 8, method: 'pcstorage' });
+    assert.ok(capturedFiles.some(f => f.path === 'MODS/lut17.s5p'));
+    assert.ok(capturedFiles.some(f => f.path === 'MODS/v_patch.s5p'));
+    assert.ok(!capturedFiles.some(f => f.path === 'MODS/wfm.s5p'));
+    const modListEntry = capturedFiles.find(f => f.path === 'MODS/LIST.TXT');
+    assert.ok(modListEntry, 'MODS/LIST.TXT must be generated');
+    const modListText = Buffer.from(modListEntry.base64, 'base64').toString('utf8');
+    assert.ok(modListText.includes('lut17.s5p\nv_patch.s5p\n'));
     assert.ok(capturedFiles.some(f => f.path === 'LUT/CINEWARM.VLT'));
     assert.ok(capturedFiles.some(f => f.path === 'LUT/BW_HC.VLT'));
     assert.ok(capturedFiles.some(f => f.path === 'LUT/MY_FILM.CUBE'));

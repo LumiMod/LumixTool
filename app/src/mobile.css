@@ -277,6 +277,7 @@ html, body {
 .menu-copy { flex: 1; min-width: 0; }
 .menu-copy__top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .menu-copy strong { font-size: 15px; font-weight: 580; color: var(--ui-text); }
+.menu-copy__desc { display: block; margin-top: 2px; font-size: 12px; color: var(--ui-muted); line-height: 1.35; }
 .menu-badge { font-size: 12px; font-style: normal; color: var(--ui-text); }
 .menu-arrow { color: var(--ui-muted); font-size: 12px; }
 .mobile-shell .home-repo, .mobile-shell .settings-repo {

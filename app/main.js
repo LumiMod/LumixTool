@@ -7,6 +7,7 @@ const { Runtime } = require('./runtime');
 const palette = require(path.join(__dirname, 'src', 'palette.json'));
 const windowBackground = () => (nativeTheme.shouldUseDarkColors ? palette.dark : palette.light).bg;
 const { createOfficialRestore } = require(path.join(__dirname, 'official-restore.js'));
+const { listLuminolReleases, fetchLuminolRelease } = require(path.join(__dirname, 'luminol-releases.js'));
 
 const LOG = path.join(os.tmpdir(), 'lumixtool_startup.log');
 function logLine(message) {
@@ -379,6 +380,17 @@ async function processSdPackage(options, verifiedOnly) {
 
 ipcMain.handle('copy-sd-package', (_event, options) => processSdPackage(options, false));
 ipcMain.handle('verify-sd-package', (_event, options) => processSdPackage(options, true));
+ipcMain.handle('list-luminol-releases', (_event, options = {}) => listLuminolReleases({
+  source: options?.source,
+  repo: options?.repo,
+}));
+ipcMain.handle('fetch-luminol-release', (_event, options = {}) => fetchLuminolRelease({
+  source: options?.source,
+  repo: options?.repo,
+  tag: options?.tag,
+  release: options?.release,
+  cacheDir: path.join(app.getPath('userData'), 'cache'),
+}));
 ipcMain.handle('read-file', async (_event, filename) => {
   if (typeof filename !== 'string' || !path.isAbsolute(filename)) throw new Error('无效的文件路径。');
   const stat = await fs.promises.stat(filename);

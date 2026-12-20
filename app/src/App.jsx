@@ -1,5 +1,5 @@
 import { Alert, Badge, Button, Checkbox, ConfigProvider, Dropdown, Flex, Layout, Menu, Select, Space, Typography, theme } from 'antd';
-import { CameraOutlined, CheckOutlined, DownOutlined, ExperimentOutlined, ReloadOutlined, SettingOutlined, UndoOutlined, UsbOutlined } from '@ant-design/icons';
+import { CameraOutlined, CheckOutlined, CloudDownloadOutlined, DownOutlined, ExperimentOutlined, ReloadOutlined, SettingOutlined, UndoOutlined, UsbOutlined } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './styles.css';
 import './components/ConnectionGuide.css';
@@ -10,6 +10,7 @@ import ConnectionGuide from './components/ConnectionGuide';
 import Settings from './components/Settings';
 import LanguagePicker from './components/LanguagePicker';
 import FactoryRestoreWizard from './tools/restore/FactoryRestoreWizard';
+import SdExtensionWizard from './tools/sdext/SdExtensionWizard';
 import officialRestore from './official-restore.json';
 import { I18nProvider, useI18n } from './i18n';
 import { CameraModelProvider, useCameraModel } from './cameraModels';
@@ -53,6 +54,7 @@ function DesktopApp() {
   const device = useDevice(typeof window !== 'undefined' ? window.api : null);
   const [page, setPage] = useState('connection');
   const [restoreOpen, setRestoreOpen] = useState(false);
+  const [sdWizardMode, setSdWizardMode] = useState(null);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const availableTools = useMemo(
     () => tools.filter(tool => cameraModel.desktopTools.includes(tool.id)),
@@ -72,9 +74,24 @@ function DesktopApp() {
   const statusColor = camera.error && !missing ? token.colorError : ready ? token.colorSuccess : busy || checking ? token.colorInfo : token.colorTextQuaternary;
   const selectedTool = availableTools.find(tool => tool.id === page);
   const toolMeta = selectedTool && TOOL_I18N[selectedTool.id];
+  const sdCardIcon = <svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
+    <path d="M6 3h9l4 4v14H5V4zM8 4v5m3-5v5m3-5v5" />
+  </svg>;
   const menuItems = [
     { key: 'connection', id: 'navConnection', icon: <UsbOutlined />, label: t('nav.connection') },
-    { type: 'group', label: t('nav.tools'), children: availableTools.map(tool => ({ key: tool.id, icon: tool.icon, label: TOOL_I18N[tool.id] ? t(TOOL_I18N[tool.id].title) : tool.title, 'data-tool': tool.id })) },
+    {
+      type: 'group',
+      label: t('nav.primary'),
+      children: [
+        { key: 'luminol-flash', id: 'navLuminol', icon: <CloudDownloadOutlined />, label: t('nav.luminolFlash') },
+        { key: 'sd-ext', id: 'navSdExt', icon: sdCardIcon, label: t('nav.sdExt') },
+      ],
+    },
+    {
+      type: 'group',
+      label: t('nav.experience'),
+      children: availableTools.map(tool => ({ key: tool.id, icon: tool.icon, label: TOOL_I18N[tool.id] ? t(TOOL_I18N[tool.id].title) : tool.title, 'data-tool': tool.id })),
+    },
     ...(modelId === officialRestore.modelId ? [{ key: 'restore', id: 'navRestore', icon: <UndoOutlined />, label: t('wiz.restore.title') }] : []),
     { type: 'divider' },
     { key: 'settings', id: 'navSettings', icon: <SettingOutlined />, label: t('nav.settings') },
@@ -85,8 +102,13 @@ function DesktopApp() {
       <div className="sidebar-content">
         <div className="desktop-brand"><span className="brand-icon" aria-hidden="true"><CameraOutlined /></span><span>Lumix<span className="brand-light">Tool</span></span></div>
         <nav aria-label={t('nav.tools')}><Menu mode="inline" className="rail-menu" inlineIndent={14}
-          selectedKeys={[restoreOpen ? 'restore' : page]} items={menuItems}
-          onClick={({ key }) => key === 'restore' ? setRestoreOpen(true) : setPage(key)} /></nav>
+          selectedKeys={[restoreOpen ? 'restore' : sdWizardMode === 'luminol' ? 'luminol-flash' : sdWizardMode === 'sdext' ? 'sd-ext' : page]} items={menuItems}
+          onClick={({ key }) => {
+            if (key === 'restore') setRestoreOpen(true);
+            else if (key === 'luminol-flash') setSdWizardMode('luminol');
+            else if (key === 'sd-ext') setSdWizardMode('sdext');
+            else setPage(key);
+          }} /></nav>
       </div>
     </Sider>
     <Layout className="desktop-main">
@@ -169,6 +191,25 @@ function DesktopApp() {
       </Content>
       {busy && <div className="operation-strip" role="status">{t('status.keepUsb', { label: busy.label })}</div>}
     </Layout>
+    {sdWizardMode && <SdExtensionWizard
+      key={sdWizardMode}
+      device={camera}
+      checking={checking}
+      busy={!!busy}
+      prepareOnly={sdWizardMode === 'luminol'}
+      initialStep={sdWizardMode === 'luminol' ? 4 : 1}
+      onClose={() => setSdWizardMode(null)}
+      onOpenConnect={() => { setSdWizardMode(null); setPage('connection'); }}
+      onRefresh={() => device.refreshDevice()}
+      onSetRam={enable => window.api?.setLuminolRam?.(enable)}
+      onStage={({ action }) => window.api?.stageFlashUnlock?.({ action, cinema: false, profile: 'luminol' })}
+      onVerify={({ action }) => window.api?.verifyFlashUnlock?.({ action, cinema: false, profile: 'luminol' })}
+      onCancel={() => window.api?.cancelFlashUnlock?.()}
+      onCopySd={(files, cardMethod) => window.api?.copySdPackage?.({ files, cardMethod })}
+      onVerifySd={(files, cardMethod) => window.api?.verifySdPackage?.({ files, cardMethod })}
+      onListReleases={opts => window.api?.listLuminolReleases?.(opts)}
+      onFetchRelease={opts => window.api?.fetchLuminolRelease?.(opts)}
+    />}
     {restoreOpen && <FactoryRestoreWizard modelId={modelId} onClose={() => setRestoreOpen(false)}
       onGetOfficialRestore={opts => window.api.getOfficialRestore(opts)}
       onFetchOfficialRestore={opts => window.api.fetchOfficialRestore(opts)}

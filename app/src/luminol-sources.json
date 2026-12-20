@@ -1,0 +1,197 @@
+{
+  "sources": {
+    "github": {
+      "id": "github",
+      "provider": "github",
+      "repo": "LumiMod/Luminol",
+      "apiBase": "https://api.github.com",
+      "enabled": true
+    },
+    "gitee": {
+      "id": "gitee",
+      "provider": "gitee",
+      "repo": "",
+      "placeholderRepo": "owner/Luminol",
+      "apiBase": "https://gitee.com/api/v5",
+      "enabled": true
+    }
+  },
+  "fallbackPluginCatalog": {
+    "hdrgm.s5p": {
+      "title": "HDR Photo (Gain Map)",
+      "title_zh": "HDR 照片直出",
+      "description": "Saves HDR JPEGs that light up automatically on iPhone & Android screens (works alongside 3D LUT).",
+      "description_zh": "从 V-Log/HLG 直出 HDR 照片，在 iPhone 和安卓相册自动高亮显示（可与 3D LUT 同开）。",
+      "tier": "optional",
+      "default_enabled": false,
+      "order": 10,
+      "conflicts_with": [],
+      "requires_net_fw": false
+    },
+    "lut17.s5p": {
+      "title": "Real-time 3D LUT",
+      "title_zh": "实时 3D LUT 滤镜直出",
+      "description": "Preview custom .CUBE/.VLT/.S5L LUTs live in viewfinder and bake directly into JPEGs, with optional date stamp.",
+      "description_zh": "拍照取景直接预览自定义滤镜，直出带 LUT 色彩的 JPEG 照片，支持复古日期水印。",
+      "tier": "default",
+      "default_enabled": true,
+      "order": 20,
+      "conflicts_with": ["spktr.s5p"],
+      "requires_net_fw": false
+    },
+    "v_patch.s5p": {
+      "title": "6K Open Gate & No Recording Limit",
+      "title_zh": "解除录像限时与 6K 片门全开",
+      "description": "Removes the 30-min recording limit and unlocks 6K Open Gate, 5.9K high-bitrate, and 4K/1080p ALL-I.",
+      "description_zh": "取消 30 分钟录像上限，解锁 6K Open Gate、5.9K 高码率及 4K/1080p ALL-I 视频规格。",
+      "tier": "default",
+      "default_enabled": true,
+      "order": 30,
+      "conflicts_with": [],
+      "requires_net_fw": false
+    },
+    "wfm.s5p": {
+      "title": "Waveform & Vectorscope",
+      "title_zh": "波形图与矢量示波器",
+      "description": "Real-time luminance waveform, RGB parade, and vectorscope overlay for accurate exposure & color.",
+      "description_zh": "屏幕实时叠加亮度波形图、RGB 分量与色彩矢量示波器，方便精准控曝光与调色。",
+      "tier": "optional",
+      "default_enabled": false,
+      "order": 40,
+      "conflicts_with": [],
+      "requires_net_fw": false
+    },
+    "cinhud.s5p": {
+      "title": "Recording Red Frame & HUD",
+      "title_zh": "录制红框与机身温度",
+      "description": "Shows a clear red border while recording plus live sensor temperature and battery telemetry.",
+      "description_zh": "录像时屏幕四周显示醒目红框防漏拍，并实时显示机身温度与电池状态。",
+      "tier": "optional",
+      "default_enabled": false,
+      "order": 50,
+      "conflicts_with": [],
+      "requires_net_fw": false
+    },
+    "dualiso.s5p": {
+      "title": "Dual Native ISO Switch",
+      "title_zh": "双原生 ISO 手动切换",
+      "description": "Manually lock Dual Native ISO to Auto, Low, or High gain circuit in-camera.",
+      "description_zh": "在机内手动锁定双原生 ISO 档位（自动 / 低原生 / 高原生），暗光拍摄更可控。",
+      "tier": "optional",
+      "default_enabled": false,
+      "order": 60,
+      "conflicts_with": [],
+      "requires_net_fw": false
+    },
+    "sfx.s5p": {
+      "title": "Mute & Custom Camera Beeps",
+      "title_zh": "提示音静音与自定义",
+      "description": "Silence camera beeps or customize 28 UI, focus, and shutter sound slots.",
+      "description_zh": "一键静音对焦/按键提示音，或自定义替换机身 28 组提示音效。",
+      "tier": "optional",
+      "default_enabled": false,
+      "order": 70,
+      "conflicts_with": [],
+      "requires_net_fw": false
+    },
+    "menu_bg.s5p": {
+      "title": "Custom Menu Wallpaper",
+      "title_zh": "自定义菜单壁纸",
+      "description": "Shows your own background image behind the camera menu.",
+      "description_zh": "为相机菜单界面换上你喜欢的自定义背景图片。",
+      "tier": "optional",
+      "default_enabled": false,
+      "order": 80,
+      "conflicts_with": [],
+      "requires_net_fw": false
+    },
+    "flash.s5p": {
+      "title": "Flash Speed & Burst Fix",
+      "title_zh": "闪光灯提速与连拍修复",
+      "description": "Cuts TTL flash lag, keeps EVF at 60fps, and fixes M-mode burst speed lock.",
+      "description_zh": "缩短 TTL 闪光延迟、解除取景器 60fps 锁频，并修复 M 档闪光连拍变慢问题。",
+      "tier": "optional",
+      "default_enabled": false,
+      "order": 90,
+      "conflicts_with": [],
+      "requires_net_fw": false
+    },
+    "shutoff.s5p": {
+      "title": "Sensor Dust Protection Curtain",
+      "title_zh": "关机闭合快门帘防尘",
+      "description": "Closes the shutter curtain on the next power-off to keep dust off the sensor while swapping lenses.",
+      "description_zh": "下次关机时自动闭合快门帘保护传感器，户外换镜头不易进灰。",
+      "tier": "optional",
+      "default_enabled": false,
+      "order": 100,
+      "conflicts_with": [],
+      "requires_net_fw": false
+    },
+    "sd_fix.s5p": {
+      "title": "SD Card Playback Hitch Fix",
+      "title_zh": "修复 SD 卡回放卡顿",
+      "description": "Fixes the ~0.6s freeze when entering playback on UHS-I SD cards and lifts the 200mA power cap.",
+      "description_zh": "解决 UHS-I 内存卡按回放键卡顿约 0.6 秒及供电限流问题，看图更顺滑。",
+      "tier": "optional",
+      "default_enabled": false,
+      "order": 110,
+      "conflicts_with": [],
+      "requires_net_fw": false
+    },
+    "netssh.s5p": {
+      "title": "Wi-Fi Remote Debug",
+      "title_zh": "Wi-Fi 远程调试 (开发者)",
+      "description": "Developer Wi-Fi remote debugging bridge (requires DEVKIT_NET firmware).",
+      "description_zh": "开发者专用 Wi-Fi 无线调试通道（需刷入 DEVKIT_NET 网络底座）。",
+      "tier": "optional",
+      "default_enabled": false,
+      "order": 120,
+      "conflicts_with": [],
+      "requires_net_fw": true
+    },
+    "lumixlab.s5p": {
+      "title": "LUMIX Lab App Support",
+      "title_zh": "连接官方 LUMIX Lab App",
+      "description": "Enables pairing with the official LUMIX Lab app over USB-C & Wi-Fi (requires DEVKIT_NET firmware).",
+      "description_zh": "支持连接松下官方 LUMIX Lab App 传图与传 LUT（需刷入 DEVKIT_NET 网络底座）。",
+      "tier": "optional",
+      "default_enabled": false,
+      "order": 130,
+      "conflicts_with": [],
+      "requires_net_fw": true
+    },
+    "spktr.s5p": {
+      "title": "Spektra Film Engine (Beta)",
+      "title_zh": "Spektra 物理胶片引擎",
+      "description": "Beta spectral film simulation (replaces 3D LUT; requires an SPK/ folder on SD card).",
+      "description_zh": "测试版物理胶片模拟引擎（与 3D LUT 互斥，需在 SD 卡准备 SPK/ 胶片配方目录）。",
+      "tier": "beta",
+      "default_enabled": false,
+      "order": 140,
+      "conflicts_with": ["lut17.s5p"],
+      "requires_net_fw": false
+    },
+    "lidareye.s5p": {
+      "title": "External LiDAR Focus (Lab)",
+      "title_zh": "外接 LiDAR 辅助对焦",
+      "description": "Experimental external LiDAR focus bridge (not yet verified on all cameras).",
+      "description_zh": "实验性外接激光雷达对焦插件，仅供测试尝鲜。",
+      "tier": "experimental",
+      "default_enabled": false,
+      "order": 150,
+      "conflicts_with": [],
+      "requires_net_fw": false
+    },
+    "neontst.s5p": {
+      "title": "CPU NEON Self-Test (Lab)",
+      "title_zh": "指令集自测工具 (开发者)",
+      "description": "Developer diagnostic plugin for testing ARM NEON instructions.",
+      "description_zh": "开发者专用 ARM 指令集自测插件，普通拍摄无需勾选。",
+      "tier": "experimental",
+      "default_enabled": false,
+      "order": 160,
+      "conflicts_with": [],
+      "requires_net_fw": false
+    }
+  }
+}

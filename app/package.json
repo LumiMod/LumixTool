@@ -1,6 +1,6 @@
 {
   "name": "lumixtool",
-  "version": "0.5.1",
+  "version": "0.5.3-beta.1",
   "description": "LumixTool — a local toolkit for Panasonic LUMIX cameras",
   "main": "main.js",
   "scripts": {
@@ -35,7 +35,9 @@
       "main.js",
       "src/palette.json",
       "src/official-restore.json",
+      "src/luminol-sources.json",
       "official-restore.js",
+      "luminol-releases.js",
       "preload.js",
       "runtime.js",
       "firmware-safety.js",

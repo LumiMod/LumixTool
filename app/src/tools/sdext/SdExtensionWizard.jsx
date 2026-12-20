@@ -1,13 +1,56 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BgColorsOutlined, CheckCircleFilled, CloseOutlined, FolderOpenOutlined, LoadingOutlined,
-  PlusOutlined, SafetyCertificateOutlined, UndoOutlined, UsbOutlined, WarningOutlined,
+  AppstoreOutlined, BgColorsOutlined, CheckCircleFilled, CloseOutlined, CloudDownloadOutlined,
+  FolderOpenOutlined, LoadingOutlined, PlusOutlined, ReloadOutlined, SafetyCertificateOutlined,
+  UndoOutlined, UsbOutlined, WarningOutlined,
 } from '@ant-design/icons';
 import Wizard, { Modal, ResultBar } from '../../components/wizard/Wizard';
 import MenuGuideArt from '../../components/wizard/MenuGuideArt';
 import UsbMenuScreen, { usbPages } from '../../components/wizard/UsbMenuScreen';
 import { ArtConnect } from '../../components/wizard/Illustrations';
 import { useI18n } from '../../i18n';
+import {
+  BUILTIN_CORE_FILE,
+  BUILTIN_PLUGINS,
+  LUMINOL_SOURCES,
+  buildModListTxt,
+  normalizeReleasePackage,
+  resolvePluginToggle,
+  sortPluginsForList,
+} from './luminolPackage';
+
+const GITEE_REPO_STORAGE_KEY = 'lumixtool.luminol.giteeRepo';
+
+function readStoredGiteeRepo() {
+  try {
+    return (typeof localStorage !== 'undefined' && localStorage.getItem(GITEE_REPO_STORAGE_KEY)) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveStoredGiteeRepo(value) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const trimmed = String(value || '').trim();
+    if (trimmed) localStorage.setItem(GITEE_REPO_STORAGE_KEY, trimmed);
+    else localStorage.removeItem(GITEE_REPO_STORAGE_KEY);
+  } catch {}
+}
+
+function defaultListReleases(options) {
+  if (typeof window !== 'undefined' && typeof window.api?.listLuminolReleases === 'function') {
+    return window.api.listLuminolReleases(options);
+  }
+  return Promise.resolve({ ok: false, code: 'LUMINOL_UNSUPPORTED', error: '当前环境暂不支持在线拉取 Release。' });
+}
+
+function defaultFetchRelease(options) {
+  if (typeof window !== 'undefined' && typeof window.api?.fetchLuminolRelease === 'function') {
+    return window.api.fetchLuminolRelease(options);
+  }
+  return Promise.resolve({ ok: false, code: 'LUMINOL_UNSUPPORTED', error: '当前环境暂不支持在线下载 Release。' });
+}
 
 export default function SdExtensionWizard({
   device,
@@ -23,6 +66,8 @@ export default function SdExtensionWizard({
   onCancel,
   onCopySd,
   onVerifySd,
+  onListReleases = defaultListReleases,
+  onFetchRelease = defaultFetchRelease,
   initialStep = 1,
   initialMode = 'install',
   initialCardMethod = 'auto',
@@ -30,7 +75,8 @@ export default function SdExtensionWizard({
   initialLutOnly = false,
   backHandlerRef,
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const isZh = lang === 'zh';
   const [step, setStep] = useState(initialStep);
   const [mode, setMode] = useState(initialMode);
   const [ack, setAck] = useState(false);
@@ -50,6 +96,22 @@ export default function SdExtensionWizard({
   const [extraLuts, setExtraLuts] = useState([]);
   const [lutPickError, setLutPickError] = useState('');
   const lutInputRef = useRef(null);
+  const [pkgSource, setPkgSource] = useState('github');
+  const [giteeRepo, setGiteeRepo] = useState(() => LUMINOL_SOURCES.gitee?.repo || readStoredGiteeRepo());
+  const [releases, setReleases] = useState([]);
+  const [releasesLoading, setReleasesLoading] = useState(false);
+  const [releasesError, setReleasesError] = useState('');
+  const [selectedTag, setSelectedTag] = useState('');
+  const [releasePkg, setReleasePkg] = useState(null);
+  const [releaseLoading, setReleaseLoading] = useState(false);
+  const [releaseError, setReleaseError] = useState('');
+  const [selectedPlugins, setSelectedPlugins] = useState(
+    () => BUILTIN_PLUGINS.filter(p => p.default_enabled).map(p => p.name),
+  );
+  const [showAdvancedPlugins, setShowAdvancedPlugins] = useState(false);
+  const [conflictNote, setConflictNote] = useState('');
+  const releaseReqRef = useRef(0);
+  const pkgReqRef = useRef(0);
   const [lastRamOnly, setLastRamOnly] = useState(false);
   const [deferred, setDeferred] = useState(false);
   const [confirmation, setConfirmation] = useState(null);
@@ -209,18 +271,211 @@ export default function SdExtensionWizard({
     setLutPickError('');
   }
 
+  const activeRepo = pkgSource === 'gitee' ? giteeRepo.trim() : (LUMINOL_SOURCES.github?.repo || 'LumiMod/Luminol');
+  const availablePlugins = useMemo(
+    () => (pkgSource === 'builtin' ? BUILTIN_PLUGINS : (releasePkg?.plugins || [])),
+    [pkgSource, releasePkg],
+  );
+  const isAdvancedPlugin = plg => plg?.tier === 'beta' || plg?.tier === 'experimental' || Boolean(plg?.requires_net_fw);
+  const standardPlugins = useMemo(() => availablePlugins.filter(p => !isAdvancedPlugin(p)), [availablePlugins]);
+  const advancedPlugins = useMemo(() => availablePlugins.filter(p => isAdvancedPlugin(p)), [availablePlugins]);
+  const visiblePlugins = useMemo(
+    () => (showAdvancedPlugins ? availablePlugins : standardPlugins),
+    [showAdvancedPlugins, availablePlugins, standardPlugins],
+  );
+  const hasNetFwPluginSelected = useMemo(() => {
+    const selectedSet = new Set(selectedPlugins.map(n => n.toLowerCase()));
+    return availablePlugins.some(p => p.requires_net_fw && selectedSet.has(p.name.toLowerCase()));
+  }, [availablePlugins, selectedPlugins]);
+  const onlineReady = pkgSource === 'builtin' || (!!releasePkg?.ok && !releaseLoading && !releaseError);
+
+  const formatReleaseError = useCallback((res, fallbackKey) => {
+    const map = {
+      LUMINOL_RATE_LIMIT: 'wiz.rel.errRateLimit',
+      LUMINOL_NETWORK: 'wiz.rel.errNetwork',
+      LUMINOL_NOT_FOUND: 'wiz.rel.errNotFound',
+      LUMINOL_VERIFY: 'wiz.rel.errVerify',
+      LUMINOL_NOT_CONFIGURED: 'wiz.rel.errNotConfigured',
+    };
+    const key = map[res?.code];
+    return key ? t(key) : (res?.error || t(fallbackKey));
+  }, [t]);
+
+  const loadReleasePackage = useCallback(async (source, repo, relItem) => {
+    if (!relItem?.tag) return;
+    const reqId = ++pkgReqRef.current;
+    setReleaseLoading(true);
+    setReleaseError('');
+    setConflictNote('');
+    try {
+      const raw = await onFetchRelease?.({ source, repo, tag: relItem.tag, release: relItem });
+      if (pkgReqRef.current !== reqId) return;
+      if (!raw?.ok) {
+        setReleasePkg(null);
+        setReleaseError(formatReleaseError(raw, 'wiz.rel.downloadFailed'));
+        return;
+      }
+      const norm = normalizeReleasePackage(raw);
+      setReleasePkg(norm);
+      setSelectedPlugins(norm.defaultEnabled);
+    } catch (error) {
+      if (pkgReqRef.current !== reqId) return;
+      setReleasePkg(null);
+      setReleaseError(formatReleaseError(error, 'wiz.rel.downloadFailed'));
+    } finally {
+      if (pkgReqRef.current === reqId) setReleaseLoading(false);
+    }
+  }, [formatReleaseError, onFetchRelease]);
+
+  const refreshReleases = useCallback(async (source = pkgSource, repoOverride = undefined) => {
+    if (source === 'builtin') {
+      setReleases([]);
+      setReleasesError('');
+      setReleaseError('');
+      setReleasePkg(null);
+      setSelectedTag('');
+      setSelectedPlugins(BUILTIN_PLUGINS.filter(p => p.default_enabled).map(p => p.name));
+      setConflictNote('');
+      return;
+    }
+    const repo = (repoOverride !== undefined ? repoOverride : (source === 'gitee' ? giteeRepo : LUMINOL_SOURCES.github?.repo || '')).trim();
+    if (source === 'gitee' && !repo) {
+      setReleases([]);
+      setSelectedTag('');
+      setReleasePkg(null);
+      setReleasesError('');
+      setReleaseError('');
+      return;
+    }
+    const reqId = ++releaseReqRef.current;
+    setReleasesLoading(true);
+    setReleasesError('');
+    setReleaseError('');
+    try {
+      const res = await onListReleases?.({ source, repo });
+      if (releaseReqRef.current !== reqId) return;
+      if (!res?.ok) {
+        setReleases([]);
+        setSelectedTag('');
+        setReleasePkg(null);
+        setReleasesError(formatReleaseError(res, 'wiz.rel.listFailed'));
+        return;
+      }
+      const list = Array.isArray(res.releases) ? res.releases : [];
+      setReleases(list);
+      if (!list.length) {
+        setSelectedTag('');
+        setReleasePkg(null);
+        setReleasesError(t('wiz.rel.empty'));
+        return;
+      }
+      const first = list[0];
+      setSelectedTag(first.tag);
+      loadReleasePackage(source, repo, first);
+    } catch (error) {
+      if (releaseReqRef.current !== reqId) return;
+      setReleases([]);
+      setSelectedTag('');
+      setReleasePkg(null);
+      setReleasesError(formatReleaseError(error, 'wiz.rel.listFailed'));
+    } finally {
+      if (releaseReqRef.current === reqId) setReleasesLoading(false);
+    }
+  }, [formatReleaseError, giteeRepo, loadReleasePackage, onListReleases, pkgSource, t]);
+
+  useEffect(() => {
+    if (step !== 4 || lutOnly) return;
+    if (pkgSource === 'builtin') return;
+    if (pkgSource === 'gitee' && !giteeRepo.trim()) return;
+    if (!releases.length && !releasesLoading && !releasesError) {
+      refreshReleases(pkgSource);
+    }
+  }, [step, lutOnly, pkgSource, giteeRepo, releases.length, releasesLoading, releasesError, refreshReleases]);
+
+  function switchSource(nextSource) {
+    if (nextSource === pkgSource) return;
+    releaseReqRef.current++;
+    pkgReqRef.current++;
+    setPkgSource(nextSource);
+    setReleases([]);
+    setReleasesError('');
+    setReleaseError('');
+    setReleasePkg(null);
+    setSelectedTag('');
+    setConflictNote('');
+    if (nextSource === 'builtin') {
+      setSelectedPlugins(BUILTIN_PLUGINS.filter(p => p.default_enabled).map(p => p.name));
+    } else {
+      setSelectedPlugins([]);
+      if (nextSource === 'github' || giteeRepo.trim()) {
+        refreshReleases(nextSource);
+      }
+    }
+  }
+
+  function handleSelectTag(nextTag) {
+    setSelectedTag(nextTag);
+    const found = releases.find(item => item.tag === nextTag);
+    if (found) loadReleasePackage(pkgSource, activeRepo, found);
+  }
+
+  function handleTogglePlugin(name) {
+    const { nextSelected, deactivated } = resolvePluginToggle(selectedPlugins, name, availablePlugins);
+    setSelectedPlugins(nextSelected);
+    if (deactivated.length) {
+      setConflictNote(t('wiz.plg.conflictSwitched', { on: name, off: deactivated.join(', ') }));
+    } else {
+      setConflictNote('');
+    }
+  }
+
+  function applyPluginPreset(preset) {
+    setConflictNote('');
+    if (preset === 'default') {
+      setSelectedPlugins(
+        sortPluginsForList(
+          availablePlugins.filter(p => p.default_enabled).map(p => p.name),
+          availablePlugins,
+        ),
+      );
+    } else if (preset === 'stable') {
+      const stable = availablePlugins.filter(
+        p => p.tier !== 'beta' && p.tier !== 'experimental' && !p.requires_net_fw,
+      );
+      setSelectedPlugins(sortPluginsForList(stable.map(p => p.name), availablePlugins));
+    } else if (preset === 'core') {
+      setSelectedPlugins([]);
+    }
+  }
+
   async function checkCard(action) {
     if (sdBusy) return;
+    if (!lutOnly && !onlineReady) {
+      setSdError(releaseError || releasesError || t('wiz.rel.notReady'));
+      return;
+    }
     setSdError('');
     setSdAction(action);
     try {
       const result = await runCardAction(
         action,
         cardMethod === 'pcstorage' ? 'pcstorage' : 'reader',
-        { onCopySd, onVerifySd, t, extraLuts, lutOnly },
+        {
+          onCopySd,
+          onVerifySd,
+          t,
+          extraLuts,
+          lutOnly,
+          releasePackage: pkgSource === 'builtin' ? null : releasePkg,
+          selectedPlugins,
+        },
       );
       if (!result) return;
-      setSdResult(result);
+      setSdResult({
+        ...result,
+        versionLabel: lutOnly ? '' : (pkgSource === 'builtin' ? t('wiz.rel.builtin') : `Luminol ${releasePkg?.tag || selectedTag}`),
+        pluginNames: lutOnly ? [] : [...selectedPlugins],
+      });
       setDeferred(false);
       setStep(persistent ? 4 : 5);
     } catch (error) {
@@ -429,6 +684,13 @@ export default function SdExtensionWizard({
     const cardStatus = <>
       {!previous && sdResult && typeof window !== 'undefined' && !!window.LumixAndroid && <p>{t('wiz.card.androidEject')}</p>}
       {resultText && <p>{resultText}</p>}
+      {!previous && sdResult?.versionLabel && <p className="wiz-tip">
+        {sdResult.versionLabel}
+        {' · '}
+        {sdResult.pluginNames?.length
+          ? t('wiz.summary.writtenPlugins', { list: sdResult.pluginNames.join('、') })
+          : t('wiz.summary.coreOnly')}
+      </p>}
       <p className="wiz-tip">{t('wiz.card.recheck')}</p>
     </>;
     if (page === 'eject') {
@@ -465,34 +727,164 @@ export default function SdExtensionWizard({
             <small>{t('wiz.card.scopeLutSub')}</small>
           </button>
         </div>}
-        <div className="card-method" role="group" aria-label={t('wiz.card.methodLabel')}>
-          <button type="button" aria-pressed={pc} disabled={sdBusy || ramOnly} onClick={() => setCardMethod('pcstorage')}>
-            <strong>{t('wiz.card.methodPc')}</strong>
-            <small>{t('wiz.card.methodPcSub')}</small>
-          </button>
-          <button type="button" aria-pressed={!pc} disabled={sdBusy} onClick={() => setCardMethod('reader')}>
-            <strong>{t('wiz.card.methodReader')}</strong>
-            <small>{t('wiz.card.methodReaderSub')}</small>
-          </button>
-        </div>
-        {pc && <>
-          <p className="wiz-step-desc">{t('wiz.card.pcStep1')}</p>
-          <MenuGuideArt pages={usbPages} Screen={UsbMenuScreen} />
-        </>}
-        <div className="wiz-card">
-          {pc ? <>
-            <ol className="sd-instructions">
-              <li>{t('wiz.card.pcStep2')}</li>
-              <li>{t('wiz.card.pcStep3')}</li>
-              <li>{t(persistent ? 'wiz.s3.ejectWait' : 'wiz.card.pcStep4')}</li>
-            </ol>
-            <div className="wiz-tip"><UsbOutlined />{t('wiz.card.pcHint')}</div>
-          </> : <ol className="sd-instructions">
-            <li>{t(ramOnly ? 'wiz.card.readerRam' : 'wiz.card.readerStep1')}</li>
-            <li>{t('wiz.card.pcStep3')}</li>
-            <li>{t(persistent ? 'wiz.s3.ejectWait' : ramOnly ? 'wiz.card.eject' : 'wiz.card.readerStep3')}</li>
-          </ol>}
-        </div>
+        {!lutOnly && <div className="wiz-card sd-rel-card">
+          <div className="wiz-card__head">
+            <strong><CloudDownloadOutlined /> {t('wiz.rel.title')}</strong>
+            {pkgSource === 'builtin'
+              ? <span className="wiz-chip">{t('wiz.rel.builtinChip')}</span>
+              : releasePkg?.verified
+                ? <span className="wiz-chip is-ok"><SafetyCertificateOutlined /> SHA-256</span>
+                : null}
+          </div>
+          <div className="sd-source-tabs" role="group" aria-label={t('wiz.rel.sourceLabel')}>
+            <button type="button" aria-pressed={pkgSource === 'github'} disabled={sdBusy} onClick={() => switchSource('github')}>
+              <strong>GitHub</strong>
+              <small>{t('wiz.rel.githubSub')}</small>
+            </button>
+            <button type="button" aria-pressed={pkgSource === 'gitee'} disabled={sdBusy} onClick={() => switchSource('gitee')}>
+              <strong>Gitee</strong>
+              <small>{t('wiz.rel.giteeSub')}</small>
+            </button>
+            <button type="button" aria-pressed={pkgSource === 'builtin'} disabled={sdBusy} onClick={() => switchSource('builtin')}>
+              <strong>{t('wiz.rel.builtin')}</strong>
+              <small>{t('wiz.rel.builtinSub')}</small>
+            </button>
+          </div>
+          {pkgSource === 'gitee' && <div className="sd-repo-row">
+            <input
+              type="text"
+              className="sd-repo-input"
+              value={giteeRepo}
+              disabled={sdBusy || releasesLoading}
+              placeholder={LUMINOL_SOURCES.gitee?.placeholderRepo || 'owner/Luminol'}
+              aria-label={t('wiz.rel.giteeRepoLabel')}
+              onChange={event => {
+                setGiteeRepo(event.target.value);
+                saveStoredGiteeRepo(event.target.value);
+              }}
+            />
+            <button
+              type="button"
+              className="wiz-secondary sd-repo-btn"
+              disabled={sdBusy || releasesLoading || !giteeRepo.trim()}
+              onClick={() => refreshReleases('gitee', giteeRepo)}
+            >
+              {releasesLoading ? <LoadingOutlined spin /> : <ReloadOutlined />}
+              {t('wiz.rel.load')}
+            </button>
+          </div>}
+          {pkgSource === 'gitee' && !giteeRepo.trim() && <p className="sd-lut-card__desc">{t('wiz.rel.giteeHint')}</p>}
+          {pkgSource !== 'builtin' && <div className="sd-ver-row">
+            <select
+              className="sd-ver-select"
+              value={selectedTag}
+              disabled={sdBusy || releasesLoading || releaseLoading || !releases.length}
+              aria-label={t('wiz.rel.versionLabel')}
+              onChange={event => handleSelectTag(event.target.value)}
+            >
+              {!releases.length && <option value="">
+                {releasesLoading ? t('wiz.rel.loadingList') : t('wiz.rel.noVersions')}
+              </option>}
+              {releases.map((item, idx) => {
+                const isLatestStable = !item.prerelease && releases.findIndex(r => !r.prerelease) === idx;
+                const badge = item.prerelease
+                  ? ` (${t('wiz.rel.prerelease')})`
+                  : isLatestStable
+                    ? ` (${t('wiz.rel.latestStable')})`
+                    : '';
+                return (
+                  <option key={item.tag} value={item.tag}>
+                    {item.tag}{badge}{item.publishedAt ? ` · ${item.publishedAt.slice(0, 10)}` : ''}
+                  </option>
+                );
+              })}
+            </select>
+            <button
+              type="button"
+              className="wiz-secondary sd-ver-refresh"
+              disabled={sdBusy || releasesLoading || (pkgSource === 'gitee' && !giteeRepo.trim())}
+              aria-label={t('wiz.rel.refresh')}
+              onClick={() => refreshReleases(pkgSource)}
+            >
+              <ReloadOutlined spin={releasesLoading} />
+            </button>
+          </div>}
+          {releaseLoading && <div className="wiz-tip"><LoadingOutlined spin /> {t('wiz.rel.downloading', { tag: selectedTag })}</div>}
+          {pkgSource !== 'builtin' && releasePkg?.ok && !releaseLoading && <div className="wiz-tip">
+            {releasePkg.cached ? t('wiz.rel.cachedReady', { tag: releasePkg.tag }) : t('wiz.rel.ready', { tag: releasePkg.tag })}
+            {' · '}S5_DK.BIN ({Math.max(1, Math.round(releasePkg.core.size / 1024))} KB)
+          </div>}
+          {(releasesError || releaseError) && pkgSource !== 'builtin' && <ResultBar tone="warn" icon={<WarningOutlined />}>
+            <div>{releaseError || releasesError}</div>
+            <div className="sd-error-actions">
+              <button type="button" className="wiz-link sd-fallback-btn" onClick={() => refreshReleases(pkgSource)}>
+                {t('wiz.rel.retry')}
+              </button>
+              <button type="button" className="wiz-link sd-fallback-btn" onClick={() => switchSource('builtin')}>
+                {t('wiz.rel.useBuiltin')}
+              </button>
+            </div>
+          </ResultBar>}
+        </div>}
+        {!lutOnly && <div className="wiz-card sd-plg-card">
+          <div className="wiz-card__head">
+            <strong><AppstoreOutlined /> {t('wiz.plg.title')}</strong>
+            <span className="wiz-chip">{t('wiz.plg.count', {
+              n: availablePlugins.length ? selectedPlugins.length : 0,
+              total: availablePlugins.length,
+            })}</span>
+          </div>
+          <p className="sd-lut-card__desc">{t('wiz.plg.hint')}</p>
+          {availablePlugins.length > 0 && <div className="sd-plg-presets">
+            <button type="button" className="sd-plg-preset" disabled={sdBusy} onClick={() => applyPluginPreset('default')}>{t('wiz.plg.presetDefault')}</button>
+            <button type="button" className="sd-plg-preset" disabled={sdBusy} onClick={() => applyPluginPreset('stable')}>{t('wiz.plg.presetStable')}</button>
+            <button type="button" className="sd-plg-preset" disabled={sdBusy} onClick={() => applyPluginPreset('core')}>{t('wiz.plg.presetCore')}</button>
+          </div>}
+          {conflictNote && <div className="wiz-tip"><WarningOutlined /> {conflictNote}</div>}
+          {hasNetFwPluginSelected && <div className="wiz-tip"><WarningOutlined /> {t('wiz.plg.netFwWarn')}</div>}
+          {availablePlugins.length > 0 ? <>
+            <ul className="sd-plg-list">
+              {visiblePlugins.map(plg => {
+                const checked = selectedPlugins.some(n => n.toLowerCase() === plg.name.toLowerCase());
+                const label = isZh ? (plg.title_zh || plg.title) : (plg.title || plg.title_zh);
+                const desc = isZh ? (plg.description_zh || plg.description) : (plg.description || plg.description_zh);
+                return (
+                  <li key={plg.name} className={`sd-plg-row${checked ? ' is-selected' : ''}`}>
+                    <label className="sd-plg-label">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={sdBusy}
+                        onChange={() => handleTogglePlugin(plg.name)}
+                      />
+                      <span className="sd-plg-main">
+                        <span className="sd-plg-top">
+                          <strong>{label}</strong>
+                          <code className="sd-plg-file">{plg.name}</code>
+                          {plg.tier === 'default' && <span className="sd-plg-tag is-default">{t('wiz.plg.tierDefault')}</span>}
+                          {plg.tier === 'beta' && <span className="sd-plg-tag is-beta">Beta</span>}
+                          {plg.tier === 'experimental' && <span className="sd-plg-tag is-exp">{t('wiz.plg.tierExp')}</span>}
+                          {plg.requires_net_fw && <span className="sd-plg-tag is-net">{t('wiz.plg.netFw')}</span>}
+                          {plg.size > 0 && <span className="sd-plg-size">{Math.max(1, Math.round(plg.size / 1024))} KB</span>}
+                        </span>
+                        {desc && <small className="sd-plg-desc">{desc}</small>}
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+            {advancedPlugins.length > 0 && <button
+              type="button"
+              className="wiz-link sd-plg-more"
+              onClick={() => setShowAdvancedPlugins(v => !v)}
+            >
+              {showAdvancedPlugins
+                ? t('wiz.plg.hideAdvanced')
+                : t('wiz.plg.showAdvanced', { count: advancedPlugins.length })}
+            </button>}
+          </> : <p className="sd-lut-card__desc">{releaseLoading || releasesLoading ? t('wiz.rel.loadingList') : t('wiz.plg.empty')}</p>}
+        </div>}
         <div className="wiz-card">
           <div className="wiz-card__head">
             <strong><BgColorsOutlined /> {t('wiz.card.lutTitle')}</strong>
@@ -542,12 +934,55 @@ export default function SdExtensionWizard({
           </button>
           {lutPickError && <ResultBar tone="warn" icon={<WarningOutlined />}>{lutPickError}</ResultBar>}
         </div>
+        <div className="wiz-card sd-connect-card">
+          <div className="wiz-card__head">
+            <strong><UsbOutlined /> {t('wiz.card.methodLabel')}</strong>
+          </div>
+          <div className="card-method" role="group" aria-label={t('wiz.card.methodLabel')}>
+            <button type="button" aria-pressed={pc} disabled={sdBusy || ramOnly} onClick={() => setCardMethod('pcstorage')}>
+              <strong>{t('wiz.card.methodPc')}</strong>
+              <small>{t('wiz.card.methodPcSub')}</small>
+            </button>
+            <button type="button" aria-pressed={!pc} disabled={sdBusy} onClick={() => setCardMethod('reader')}>
+              <strong>{t('wiz.card.methodReader')}</strong>
+              <small>{t('wiz.card.methodReaderSub')}</small>
+            </button>
+          </div>
+          {pc ? <>
+            <ol className="sd-instructions">
+              <li>{t('wiz.card.pcStep2')}</li>
+              <li>{t('wiz.card.pcStep3')}</li>
+              <li>{t(persistent ? 'wiz.s3.ejectWait' : 'wiz.card.pcStep4')}</li>
+            </ol>
+            <details className="sd-usb-guide">
+              <summary>{t('wiz.card.usbGuideToggle')}</summary>
+              <p className="wiz-step-desc">{t('wiz.card.pcStep1')}</p>
+              <MenuGuideArt pages={usbPages} Screen={UsbMenuScreen} />
+            </details>
+            <div className="wiz-tip"><UsbOutlined />{t('wiz.card.pcHint')}</div>
+          </> : <ol className="sd-instructions">
+            <li>{t(ramOnly ? 'wiz.card.readerRam' : 'wiz.card.readerStep1')}</li>
+            <li>{t('wiz.card.pcStep3')}</li>
+            <li>{t(persistent ? 'wiz.s3.ejectWait' : ramOnly ? 'wiz.card.eject' : 'wiz.card.readerStep3')}</li>
+          </ol>}
+        </div>
+        {!lutOnly && onlineReady && <div className="sd-write-summary">
+          <div className="sd-write-summary__line">
+            <strong>{t('wiz.summary.readyTitle')}</strong>
+            <span>{pkgSource === 'builtin' ? t('wiz.rel.builtin') : `Luminol ${releasePkg?.tag}`}</span>
+            <span>·</span>
+            <span>{selectedPlugins.length ? t('wiz.summary.plugins', { n: selectedPlugins.length }) : t('wiz.summary.coreOnly')}</span>
+            <span>·</span>
+            <span>{t('wiz.summary.luts', { n: BUNDLED_LUT_FILES.length + extraLuts.length })}</span>
+          </div>
+          <small>{t('wiz.summary.safeNote')}</small>
+        </div>}
         {ramOnly && <ResultBar tone="warn" title={t('wiz.card.ramWarnTitle')} icon={<WarningOutlined />}>
           {t('wiz.card.ramWarn')}
         </ResultBar>}
         <div className="wiz-foot">
           {sdError && <ResultBar tone="error" title={t('wiz.failed')} icon={<WarningOutlined />}>{sdError}</ResultBar>}
-          <button type="button" className="wiz-primary" disabled={sdBusy} onClick={() => checkCard('copy')}>
+          <button type="button" className="wiz-primary" disabled={sdBusy || (!lutOnly && !onlineReady)} onClick={() => checkCard('copy')}>
             {sdAction === 'copy' ? <LoadingOutlined spin /> : <FolderOpenOutlined />}
             {t(sdAction === 'copy' ? 'wiz.s5.copying' : lutOnly ? 'wiz.card.writeLuts' : 'wiz.card.write')}
           </button>
@@ -684,21 +1119,6 @@ function StepFrame({ art, title, desc, children }) {
   </>;
 }
 
-const SD_FILES = [
-  { path: 'S5_DK.BIN', url: './luminol/S5_DK.BIN' },
-  { path: 'MODS/LIST.TXT', url: './luminol/MODS/LIST.TXT' },
-  { path: 'MODS/lut17.s5p', url: './luminol/MODS/lut17.s5p' },
-  { path: 'MODS/v_patch.s5p', url: './luminol/MODS/v_patch.s5p' },
-  { path: 'MODS/sfx.s5p', url: './luminol/MODS/sfx.s5p' },
-  { path: 'MODS/menu_bg.s5p', url: './luminol/MODS/menu_bg.s5p' },
-  { path: 'MODS/wfm.s5p', url: './luminol/MODS/wfm.s5p' },
-  { path: 'MODS/cinhud.s5p', url: './luminol/MODS/cinhud.s5p' },
-  { path: 'MODS/dualiso.s5p', url: './luminol/MODS/dualiso.s5p' },
-  { path: 'MODS/flash.s5p', url: './luminol/MODS/flash.s5p' },
-  { path: 'MODS/lidareye.s5p', url: './luminol/MODS/lidareye.s5p' },
-  { path: 'MODS/neontst.s5p', url: './luminol/MODS/neontst.s5p' },
-];
-
 export const BUNDLED_LUT_FILES = [
   { name: 'CINEWARM.VLT', path: 'LUT/CINEWARM.VLT', url: './luminol/LUT/CINEWARM.VLT' },
   { name: 'BW_HC.VLT', path: 'LUT/BW_HC.VLT', url: './luminol/LUT/BW_HC.VLT' },
@@ -751,17 +1171,68 @@ function toBase64(bytes) {
   return btoa(binary);
 }
 
-export async function loadSdPackage({ extraLuts = [], lutOnly = false } = {}) {
+export async function loadSdPackage({
+  extraLuts = [],
+  lutOnly = false,
+  releasePackage = null,
+  selectedPlugins = undefined,
+} = {}) {
   const files = [];
   let bytes = 0;
+  let pluginCount = 0;
   if (!lutOnly) {
-    for (const item of SD_FILES) {
-      const response = await fetch(item.url, { cache: 'no-store' });
-      if (!response.ok) throw new Error(`${item.path}: HTTP ${response.status}`);
-      const buffer = new Uint8Array(await response.arrayBuffer());
-      if (!buffer.length) throw new Error(`${item.path} (0 B)`);
-      bytes += buffer.length;
-      files.push({ path: item.path, base64: toBase64(buffer) });
+    if (releasePackage?.ok && releasePackage.core?.base64) {
+      const allPlugins = Array.isArray(releasePackage.plugins) ? releasePackage.plugins : [];
+      const chosen = Array.isArray(selectedPlugins)
+        ? sortPluginsForList(selectedPlugins, allPlugins)
+        : sortPluginsForList(releasePackage.defaultEnabled || [], allPlugins);
+      const chosenSet = new Set(chosen.map(n => n.toLowerCase()));
+
+      bytes += releasePackage.core.size;
+      files.push({ path: 'S5_DK.BIN', base64: releasePackage.core.base64 });
+
+      const modListBuf = new TextEncoder().encode(
+        buildModListTxt(chosen, allPlugins, { tag: releasePackage.tag, source: releasePackage.source }),
+      );
+      bytes += modListBuf.length;
+      files.push({ path: 'MODS/LIST.TXT', base64: toBase64(modListBuf) });
+
+      for (const plg of allPlugins) {
+        if (!chosenSet.has(String(plg.name).toLowerCase())) continue;
+        if (!plg.base64) throw new Error(`${plg.path} (empty)`);
+        bytes += plg.size;
+        pluginCount++;
+        files.push({ path: plg.path, base64: plg.base64 });
+      }
+    } else {
+      const chosen = Array.isArray(selectedPlugins)
+        ? sortPluginsForList(selectedPlugins, BUILTIN_PLUGINS)
+        : sortPluginsForList(BUILTIN_PLUGINS.filter(p => p.default_enabled).map(p => p.name), BUILTIN_PLUGINS);
+      const chosenSet = new Set(chosen.map(n => n.toLowerCase()));
+
+      const coreRes = await fetch(BUILTIN_CORE_FILE.url, { cache: 'no-store' });
+      if (!coreRes.ok) throw new Error(`${BUILTIN_CORE_FILE.path}: HTTP ${coreRes.status}`);
+      const coreBuf = new Uint8Array(await coreRes.arrayBuffer());
+      if (!coreBuf.length) throw new Error(`${BUILTIN_CORE_FILE.path} (0 B)`);
+      bytes += coreBuf.length;
+      files.push({ path: BUILTIN_CORE_FILE.path, base64: toBase64(coreBuf) });
+
+      const modListBuf = new TextEncoder().encode(
+        buildModListTxt(chosen, BUILTIN_PLUGINS, { tag: 'builtin' }),
+      );
+      bytes += modListBuf.length;
+      files.push({ path: 'MODS/LIST.TXT', base64: toBase64(modListBuf) });
+
+      for (const item of BUILTIN_PLUGINS) {
+        if (!chosenSet.has(item.name.toLowerCase())) continue;
+        const response = await fetch(item.url, { cache: 'no-store' });
+        if (!response.ok) throw new Error(`${item.path}: HTTP ${response.status}`);
+        const buffer = new Uint8Array(await response.arrayBuffer());
+        if (!buffer.length) throw new Error(`${item.path} (0 B)`);
+        bytes += buffer.length;
+        pluginCount++;
+        files.push({ path: item.path, base64: toBase64(buffer) });
+      }
     }
   }
   const lutNames = [];
@@ -788,13 +1259,21 @@ export async function loadSdPackage({ extraLuts = [], lutOnly = false } = {}) {
   const listBuf = new TextEncoder().encode(buildLutListTxt(lutNames));
   bytes += listBuf.length;
   files.push({ path: 'LUT/LIST.TXT', base64: toBase64(listBuf) });
-  return { files, bytes, lutCount: lutNames.length };
+  return { files, bytes, lutCount: lutNames.length, pluginCount };
 }
 
-export async function runCardAction(action, method, { onCopySd, onVerifySd, t, extraLuts = [], lutOnly = false }) {
+export async function runCardAction(action, method, {
+  onCopySd,
+  onVerifySd,
+  t,
+  extraLuts = [],
+  lutOnly = false,
+  releasePackage = null,
+  selectedPlugins = undefined,
+}) {
   const run = action === 'copy' ? onCopySd : action === 'verify' ? onVerifySd : undefined;
   if (!run) throw new Error(t('wiz.failed'));
-  const { files, bytes } = await loadSdPackage({ extraLuts, lutOnly });
+  const { files, bytes } = await loadSdPackage({ extraLuts, lutOnly, releasePackage, selectedPlugins });
   const res = await run(files, method);
   if (res?.canceled) return null;
   if (res?.ok !== true) {

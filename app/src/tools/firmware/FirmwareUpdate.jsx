@@ -853,7 +853,9 @@ function DesktopFirmwareUpdate({ device, navigate }) {
       {prepareSd && <SdExtensionWizard device={cameraInfo} initialStep={4} prepareOnly initialLutOnly={prepareSd === 'lut'}
         onClose={() => setPrepareSd(null)}
         onCopySd={(files, cardMethod) => api.copySdPackage({ files, cardMethod })}
-        onVerifySd={(files, cardMethod) => api.verifySdPackage({ files, cardMethod })} />}
+        onVerifySd={(files, cardMethod) => api.verifySdPackage({ files, cardMethod })}
+        onListReleases={options => api.listLuminolReleases?.(options)}
+        onFetchRelease={options => api.fetchLuminolRelease?.(options)} />}
 
       {!connected && showLumCompletion && <LuminolCompletion action={lumFreshResult.action} />}
       {!connected && !showLumCompletion && <Alert
