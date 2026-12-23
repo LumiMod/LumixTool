@@ -2,17 +2,30 @@
 # Usage: pwsh -File payloads/build.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$gcc = Join-Path $root 'tools\armgcc\xpack-arm-none-eabi-gcc-15.2.1-1.1\bin\arm-none-eabi-gcc.exe'
-$objcopy = Join-Path $root 'tools\armgcc\xpack-arm-none-eabi-gcc-15.2.1-1.1\bin\arm-none-eabi-objcopy.exe'
-if (-not (Test-Path $gcc)) { throw "toolchain not found: $gcc" }
+$localGcc = Join-Path $root 'tools\armgcc\xpack-arm-none-eabi-gcc-15.2.1-1.1\bin\arm-none-eabi-gcc.exe'
+$localObj = Join-Path $root 'tools\armgcc\xpack-arm-none-eabi-gcc-15.2.1-1.1\bin\arm-none-eabi-objcopy.exe'
+
+if (Test-Path $localGcc) {
+    $gcc = $localGcc
+    $objcopy = $localObj
+} else {
+    $gccCmd = Get-Command arm-none-eabi-gcc -ErrorAction SilentlyContinue
+    $objCmd = Get-Command arm-none-eabi-objcopy -ErrorAction SilentlyContinue
+    if (-not $gccCmd -or -not $objCmd) {
+        throw "ARM GCC toolchain not found at $localGcc or in PATH (install xPack arm-none-eabi-gcc)."
+    }
+    $gcc = $gccCmd.Source
+    $objcopy = $objCmd.Source
+}
 
 # gcc needs a writable temp dir
 $env:TMP = Join-Path $root '.tmp'
 $env:TEMP = $env:TMP
 New-Item -ItemType Directory -Force -Path $env:TMP | Out-Null
 
+$ldScript = Join-Path $PSScriptRoot 's5_ram.ld'
 $flags = @('-mcpu=cortex-a7','-mthumb','-O2','-nostdlib','-ffreestanding','-fno-builtin',
-           '-fno-stack-protector','-Ttext=0x86370000','-Wl,-e,_start')
+           '-fno-stack-protector',"-T$ldScript")
 
 Get-ChildItem $PSScriptRoot -Filter *.c | ForEach-Object {
     $name = $_.BaseName
