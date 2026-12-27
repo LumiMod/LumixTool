@@ -41,10 +41,10 @@ export const tools = [
   },
   {
     id: 'firmware-update',
-    title: '固件安全更新',
+    title: '一键安装 Luminol',
     icon: <SafetyCertificateOutlined />,
-    description: 'Safe Update 校验固件 .bin 防变砖安全红线，并一键解锁机身固件刷新。',
-    scope: '校验 + RAM · DC-S5 2.9',
+    description: '内置最新 Luminol Release，7 步引导完成检测、选固件、选插件、拷贝校验、解锁刷机与使用说明。',
+    scope: '一键安装 · DC-S5 2.9',
     offline: true,
     component: FirmwareUpdate,
   },

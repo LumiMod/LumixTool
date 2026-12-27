@@ -875,6 +875,225 @@ class Runtime {
     }
   }
 
+  async installLuminolToSd({
+    sourcePath,
+    destDir,
+    targetName = 'S5___V30.BIN',
+    variant = 'base',
+    files = [],
+    skipFirmware = false,
+    lang = 'zh',
+  } = {}) {
+    const safeVariant = variant === 'net' ? 'net' : 'base';
+    const safeTargetName = typeof targetName === 'string' && /^[A-Z0-9_.-]{1,12}$/i.test(targetName.trim())
+      ? targetName.trim()
+      : 'S5___V30.BIN';
+    const t0 = Date.now();
+    const totalPluginBytes = files.reduce((sum, item) => sum + (item?.buffer?.length || 0), 0);
+
+    if (this.mock) {
+      const stages = skipFirmware
+        ? [{ phase: 'luminol-sd-copy-mods', steps: Math.max(2, files.length) }]
+        : [
+            { phase: 'luminol-sd-safety', steps: 2 },
+            { phase: 'luminol-sd-copy-fw', steps: 6 },
+            { phase: 'luminol-sd-verify-fw', steps: 4 },
+            { phase: 'luminol-sd-copy-mods', steps: Math.max(2, files.length) },
+          ];
+      try {
+        for (const s of stages) {
+          this.progressPhase = s.phase;
+          for (let i = 1; i <= s.steps; i++) {
+            await new Promise(resolve => setTimeout(resolve, 45));
+            this.emitProgress({ done: i, total: s.steps, phase: s.phase });
+          }
+        }
+        return {
+          ok: true,
+          mock: true,
+          skipFirmware,
+          variant: safeVariant,
+          directory: destDir || 'MOCK_SD:/',
+          firmwareName: skipFirmware ? null : safeTargetName,
+          firmwareSha256: skipFirmware ? null : (safeVariant === 'net' ? 'b' : 'a').repeat(64),
+          firmwareBytes: skipFirmware ? 0 : EXPECTED_FILE_SIZE,
+          pluginFiles: files.map(f => f.rel),
+          totalPluginBytes,
+          elapsedMs: Date.now() - t0,
+        };
+      } finally {
+        this.progressPhase = null;
+      }
+    }
+
+    if (!skipFirmware && (typeof sourcePath !== 'string' || !path.isAbsolute(sourcePath))) {
+      return { ok: false, code: 'FW_MISSING', error: '未找到可用的 Luminol 底座固件文件。' };
+    }
+    if (typeof destDir !== 'string' || !path.isAbsolute(destDir)) {
+      return { ok: false, code: 'SD_DIR', error: '请选择有效的 SD 卡根目录。' };
+    }
+
+    const resolvedDir = path.resolve(destDir);
+
+    // Hard red-line: reject SD card root containing MC801e.upd
+    try {
+      const entries = await fs.promises.readdir(resolvedDir);
+      if (entries.some(name => name.toLowerCase() === 'mc801e.upd')) {
+        return { ok: false, code: 'MC801E_CONFLICT', error: '检测到 SD 卡根目录存在高危文件 MC801e.upd，已中止操作。请先删除 MC801e.upd。' };
+      }
+    } catch (error) {
+      return { ok: false, code: 'SD_DIR', error: `无法读取 SD 卡目录：${error.message || error}` };
+    }
+
+    let readbackSha = null;
+    let readTotal = 0;
+    const tmpPath = path.join(resolvedDir, `.lumix-${crypto.randomUUID()}.tmp`);
+    let srcHandle = null;
+    let dstHandle = null;
+
+    try {
+      if (!skipFirmware) {
+        const resolvedSrc = path.resolve(sourcePath);
+        const resolvedDest = path.join(resolvedDir, safeTargetName);
+
+        // Stage 1: Safe-Updater strict verification on source firmware
+        this.progressPhase = 'luminol-sd-safety';
+        this.emitProgress({ done: 0, total: 1, phase: 'luminol-sd-safety' });
+        let verifyRes;
+        try {
+          verifyRes = await verifyFirmwareFile(resolvedSrc, {
+            strict: true,
+            allowPartitions: safeVariant === 'net' ? ['rootfs1'] : [],
+            lang,
+          });
+        } catch (error) {
+          return { ok: false, code: 'FW_VERIFY', error: error.message || String(error) };
+        }
+        if (!verifyRes?.ok || !verifyRes?.safe || !verifyRes?.sha256) {
+          const reason = verifyRes?.error || verifyRes?.summary || '固件未通过 Safe-Updater 安全校验。';
+          return { ok: false, code: 'FW_UNSAFE', error: reason, verifyResult: verifyRes };
+        }
+        this.emitProgress({ done: 1, total: 1, phase: 'luminol-sd-safety' });
+
+        const expectedSha = verifyRes.sha256.toLowerCase();
+        const totalKib = Math.max(1, Math.floor(EXPECTED_FILE_SIZE / 1024));
+
+        // Stage 2: Stream copy firmware (~90 MiB) to SD root + fsync + atomic rename
+        this.progressPhase = 'luminol-sd-copy-fw';
+        this.emitProgress({ done: 0, total: totalKib, phase: 'luminol-sd-copy-fw' });
+        const writeHash = crypto.createHash('sha256');
+        let copied = 0;
+        let lastReport = 0;
+        srcHandle = await fs.promises.open(resolvedSrc, 'r');
+        dstHandle = await fs.promises.open(tmpPath, 'w');
+        const chunk = Buffer.allocUnsafe(256 * 1024);
+        while (true) {
+          const { bytesRead } = await srcHandle.read(chunk, 0, chunk.length, null);
+          if (bytesRead <= 0) break;
+          const slice = bytesRead === chunk.length ? chunk : chunk.subarray(0, bytesRead);
+          await dstHandle.write(slice, 0, slice.length, null);
+          writeHash.update(slice);
+          copied += bytesRead;
+          if (copied - lastReport >= 1024 * 1024 || copied >= EXPECTED_FILE_SIZE) {
+            lastReport = copied;
+            this.emitProgress({ done: Math.min(totalKib, Math.floor(copied / 1024)), total: totalKib, phase: 'luminol-sd-copy-fw' });
+          }
+        }
+        await dstHandle.sync();
+        await dstHandle.close();
+        dstHandle = null;
+        await srcHandle.close();
+        srcHandle = null;
+
+        if (copied !== EXPECTED_FILE_SIZE || writeHash.digest('hex') !== expectedSha) {
+          await fs.promises.unlink(tmpPath).catch(() => {});
+          return { ok: false, code: 'FW_COPY_HASH', error: '源固件在拷贝期间发生变化（SHA-256 不一致），已取消保存。' };
+        }
+        await fs.promises.rename(tmpPath, resolvedDest);
+
+        // Stage 3: Full 90 MiB readback SHA-256 verification from SD card
+        this.progressPhase = 'luminol-sd-verify-fw';
+        this.emitProgress({ done: 0, total: totalKib, phase: 'luminol-sd-verify-fw' });
+        const readbackHash = crypto.createHash('sha256');
+        lastReport = 0;
+        srcHandle = await fs.promises.open(resolvedDest, 'r');
+        while (true) {
+          const { bytesRead } = await srcHandle.read(chunk, 0, chunk.length, null);
+          if (bytesRead <= 0) break;
+          const slice = bytesRead === chunk.length ? chunk : chunk.subarray(0, bytesRead);
+          readbackHash.update(slice);
+          readTotal += bytesRead;
+          if (readTotal - lastReport >= 1024 * 1024 || readTotal >= EXPECTED_FILE_SIZE) {
+            lastReport = readTotal;
+            this.emitProgress({ done: Math.min(totalKib, Math.floor(readTotal / 1024)), total: totalKib, phase: 'luminol-sd-verify-fw' });
+          }
+        }
+        await srcHandle.close();
+        srcHandle = null;
+
+        readbackSha = readbackHash.digest('hex');
+        if (readTotal !== EXPECTED_FILE_SIZE || readbackSha !== expectedSha) {
+          await fs.promises.unlink(resolvedDest).catch(() => {});
+          return { ok: false, code: 'FW_READBACK_MISMATCH', error: 'SD 卡固件读回 SHA-256 校验失败，已删除损坏文件，请检查存储卡或读卡器后重试。' };
+        }
+      }
+
+      // Stage 4: Copy & byte-for-byte verify S5_DK.BIN, MODS/LIST.TXT, and selected plugins
+      this.progressPhase = 'luminol-sd-copy-mods';
+      const totalFiles = Math.max(1, files.length);
+      this.emitProgress({ done: 0, total: totalFiles, phase: 'luminol-sd-copy-mods' });
+      for (let idx = 0; idx < files.length; idx++) {
+        const item = files[idx];
+        const target = path.join(resolvedDir, item.rel);
+        const dir = path.dirname(target);
+        await fs.promises.mkdir(dir, { recursive: true });
+        const fileTmp = path.join(dir, `.lumix-${crypto.randomUUID()}.tmp`);
+        let fh = null;
+        try {
+          fh = await fs.promises.open(fileTmp, 'wx');
+          await fh.writeFile(item.buffer);
+          await fh.sync();
+          await fh.close();
+          fh = null;
+          const readBack = await fs.promises.readFile(fileTmp);
+          if (!readBack.equals(item.buffer)) {
+            throw new Error(`文件 ${item.rel} 读回校验失败。`);
+          }
+          await fs.promises.rename(fileTmp, target);
+        } catch (err) {
+          if (fh) await fh.close().catch(() => {});
+          await fs.promises.unlink(fileTmp).catch(() => {});
+          throw err;
+        }
+        const finalRead = await fs.promises.readFile(target);
+        if (!finalRead.equals(item.buffer)) {
+          return { ok: false, code: 'SD_VERIFY', path: item.rel, error: `插件文件 ${item.rel} 校验失败。` };
+        }
+        this.emitProgress({ done: idx + 1, total: totalFiles, phase: 'luminol-sd-copy-mods' });
+      }
+
+      return {
+        ok: true,
+        skipFirmware,
+        variant: safeVariant,
+        directory: resolvedDir,
+        firmwareName: skipFirmware ? null : safeTargetName,
+        firmwareSha256: readbackSha,
+        firmwareBytes: readTotal,
+        pluginFiles: files.map(f => f.rel),
+        totalPluginBytes,
+        elapsedMs: Date.now() - t0,
+      };
+    } catch (error) {
+      if (dstHandle) await dstHandle.close().catch(() => {});
+      if (srcHandle) await srcHandle.close().catch(() => {});
+      await fs.promises.unlink(tmpPath).catch(() => {});
+      return { ok: false, code: 'SD_WRITE', error: error.message || String(error) };
+    } finally {
+      this.progressPhase = null;
+    }
+  }
+
   renameSound({ version, index, label } = {}) {
     if (typeof version !== 'string' || !validIndex(index) || typeof label !== 'string' || label.length > 80) return { ok: false, error: '音效名称无效（最多 80 字）。' };
     const sounds = this.loadSounds();

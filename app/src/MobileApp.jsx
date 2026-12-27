@@ -84,6 +84,7 @@ function MobileAppShell() {
   const [lutPending, setLutPending] = useState(false);
   const lutBack = useRef(null);
   const sdBack = useRef(null);
+  const fwBack = useRef(null);
   const restoreBack = useRef(null);
   const returnFocus = useRef(null);
   useEffect(() => {
@@ -114,6 +115,7 @@ function MobileAppShell() {
       }
       if (pageRef.current === 'restore' && restoreBack.current) { restoreBack.current(); return true; }
       if ((pageRef.current === 'sdext' || pageRef.current === 'luminol') && sdBack.current) { sdBack.current(); return true; }
+      if (pageRef.current === 'firmware' && fwBack.current) { fwBack.current(); return true; }
       if (pageRef.current) {
         goBack();
         return true;
@@ -724,6 +726,8 @@ function MobileAppShell() {
           onPickFirmware={() => invokeNative('pickFirmware')}
           onVerifyFirmware={opts => invokeNative('verifyFirmware', opts)}
           onCopyFirmwareToSd={opts => invokeNative('copyFirmwareToSd', opts)}
+          onCopySd={copySdPackage}
+          backHandlerRef={fwBack}
           onSetUpdateBypass={enable => runExclusive(
             enable ? t('fw.unlockingLabel') : t('fw.restoringLabel'),
             () => invokeNative('setUpdateBypass', { enable }),

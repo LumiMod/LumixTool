@@ -114,7 +114,7 @@ test('mobileApi encodes PCM, scans uncached memory, allocates slots, and renders
     const homeHtml = renderToStaticMarkup(React.createElement(MobileApp));
     assert.match(homeHtml, /片门全开解锁/);
     assert.match(homeHtml, /相机音效替换/);
-    assert.match(homeHtml, /固件安全更新/);
+    assert.match(homeHtml, /一键安装 Luminol/);
     assert.match(homeHtml, /id="tool-firmware"/);
     assert.match(homeHtml, /机身校准备份/);
     assert.match(homeHtml, /id="tool-memory"/);

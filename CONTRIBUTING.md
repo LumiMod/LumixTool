@@ -5,6 +5,8 @@
 不需要被流程吓到——我们更看重**清晰沟通**和**相机硬件安全**。如果不确定改动方向，欢迎先提一个 [Issue](https://github.com/LumiMod/Lumix_Tool/issues) 或直接开 **Draft PR** 一起讨论。
 
 > **Welcome!** Contributions of all sizes—typos, translations, UI polish, tests, bug fixes, or new camera support—are warmly welcome. We prioritize **clear communication** and **camera safety** over strict process. Feel free to open an Issue or Draft PR early to discuss ideas.
+>
+> 首次接触源码的开发者与 AI Coding Agent，建议先阅读 [`AGENTS.md`](AGENTS.md)（架构总览、单端改动速查表、安全红线与文档路由）。
 
 ---
 
@@ -42,9 +44,10 @@ npm test
 npm run build
 npm run build:android
 
-# 3. Python 后端内存安全测试 (Python RAM safety unit tests)
-python3 -m unittest discover -s app/python/tests
-# Windows 若无 python3 命令可使用: python -m unittest discover -s app/python/tests
+# 3. Python 后端内存安全与协议测试 (Python RAM safety & USB protocol tests)
+python3 -m unittest discover -s app/python/tests -v
+python3 app/python/s5svc.py selftest
+# Windows 若无 python3 命令可使用: python -m unittest discover -s app/python/tests -v
 
 # 4. Android 原生单元测试（如有改动 android/）(Android unit tests, if android/ changed)
 cd android
@@ -82,10 +85,21 @@ cd android
   - 不要提交松下官方固件包、解密后的固件镜像（`.bin` 等）或大体积 RAM dump。
   - 不要提交签名密钥或本地凭据（如 `android/keystore.properties`、`*.jks`、`*.keystore`）。
 
-### 4. 多语言与双端同步 / i18n & Cross-Platform Tips
+### 4. 单端贡献指引与多语言协作 / Single-Platform Contributions & i18n
+
+LumixTool 覆盖 Windows、macOS、Android 与 Python 后端，但**你完全不需要在本地配齐所有平台的开发环境**。我们非常欢迎只聚焦自己熟悉平台或手头设备的单端 PR——未在本地验证的其他平台会由 GitHub Actions CI 自动检查，或在 Review 阶段由维护者与社区接力补齐。
+
+| 你的改动范围 / Scope | 本地必跑最小命令 / Minimal Local Check | 无需本地处理的部分 / Leave to CI or Maintainers |
+|---|---|---|
+| **仅桌面端**（Windows / macOS / Electron / 驱动 / 打包） | `cd app && npm test && npm run build` | 无需安装 Android SDK 或运行 Gradle |
+| **共享前端 UI**（`app/src/`） | `cd app && npm test && npm run build && npm run build:android` | 无需安装 Android SDK（`build:android` 仅需 Node.js） |
+| **仅 Python 后端 / USB 协议**（`app/python/`） | `python -m unittest discover -s app/python/tests -v`（macOS/Linux 可加跑 `python3 app/python/s5svc.py selftest`） | 无需启动 Electron 或 Android 构建 |
+| **仅 Android 原生端**（`android/`） | `cd app && npm run build:android`，再执行 `cd android && ./gradlew testDebugUnitTest` | 无需验证 Windows / macOS 桌面打包 |
+| **仅文档 / 翻译**（`docs/`、`README*.md`、`app/src/i18n.jsx`） | 改 `i18n.jsx` 时跑 `cd app && npm test && npm run build`；纯 Markdown 检查链接即可 | 无需真机或跨端测试 |
+
 - **三语支持（中 / 英 / 日）**：界面文案位于 `app/src/i18n.jsx`，说明文档有 `README.md`、`README.en.md`、`README.ja.md`。
   - 如果你只熟悉其中一种语言，**完全可以先只改自己熟悉的语言**，在 PR 中勾选「待补译」即可，欢迎社区或其他维护者接力补齐。
-- **桌面端与安卓端**：如果改动了 `app/src/` 中两端共享的前端代码或通信协议，建议顺手跑一下 `npm run build:android` 确认安卓构建不受影响；若只改桌面端或只改安卓端，在 PR 中说明一下即可。
+- **单端改动请在 PR 中写明范围**：例如注明“仅修改 macOS IOKit 传输层，未在真机/Windows 上实测”，方便维护者快速 Review 与安排实机验证。
 
 ---
 

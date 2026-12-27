@@ -101,6 +101,8 @@ Android 8.0 以上・USB OTG 対応スマートフォンから、PC なしで対
 
 ## 開発コマンド
 
+> 開発者および AI Coding Agent 向け：まずは [`AGENTS.md`](AGENTS.md)（構成概要・単一プラットフォーム変更早見表・安全ガイドライン）と [`CONTRIBUTING.md`](CONTRIBUTING.md)（単一プラットフォーム貢献ガイド・PR 手順）をご覧ください。
+
 ```sh
 cd app
 npm ci
