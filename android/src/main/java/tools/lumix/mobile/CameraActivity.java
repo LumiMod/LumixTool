@@ -491,14 +491,15 @@ public final class CameraActivity extends Activity {
                 JSONObject res;
                 try {
                     JSONObject args = parsePayload(payloadJson);
-                    String source = args.optString("source", "github");
+                    String source = args.optString("source", "auto");
                     String repo = args.optString("repo", "");
+                    JSONObject repos = args.optJSONObject("repos");
                     if (isFetch) {
                         String tag = args.optString("tag", "");
                         JSONObject releaseObj = args.optJSONObject("release");
-                        res = LuminolReleases.fetchRelease(source, repo, tag, releaseObj, getCacheDir());
+                        res = LuminolReleases.fetchRelease(source, repo, repos, tag, releaseObj, getCacheDir());
                     } else {
-                        res = LuminolReleases.listReleases(source, repo);
+                        res = LuminolReleases.listReleases(source, repo, repos);
                     }
                 } catch (Exception e) {
                     res = new JSONObject();

@@ -96,8 +96,9 @@ export default function SdExtensionWizard({
   const [extraLuts, setExtraLuts] = useState([]);
   const [lutPickError, setLutPickError] = useState('');
   const lutInputRef = useRef(null);
-  const [pkgSource, setPkgSource] = useState('github');
+  const [pkgSource, setPkgSource] = useState('auto');
   const [giteeRepo, setGiteeRepo] = useState(() => LUMINOL_SOURCES.gitee?.repo || readStoredGiteeRepo());
+  const [resolvedMirror, setResolvedMirror] = useState(null);
   const [releases, setReleases] = useState([]);
   const [releasesLoading, setReleasesLoading] = useState(false);
   const [releasesError, setReleasesError] = useState('');
@@ -271,7 +272,10 @@ export default function SdExtensionWizard({
     setLutPickError('');
   }
 
-  const activeRepo = pkgSource === 'gitee' ? giteeRepo.trim() : (LUMINOL_SOURCES.github?.repo || 'LumiMod/Luminol');
+  const onlineRepos = useMemo(() => ({
+    github: LUMINOL_SOURCES.github?.repo || 'LumiMod/Luminol',
+    gitee: giteeRepo.trim(),
+  }), [giteeRepo]);
   const availablePlugins = useMemo(
     () => (pkgSource === 'builtin' ? BUILTIN_PLUGINS : (releasePkg?.plugins || [])),
     [pkgSource, releasePkg],
@@ -301,14 +305,14 @@ export default function SdExtensionWizard({
     return key ? t(key) : (res?.error || t(fallbackKey));
   }, [t]);
 
-  const loadReleasePackage = useCallback(async (source, repo, relItem) => {
+  const loadReleasePackage = useCallback(async (source, repos, relItem) => {
     if (!relItem?.tag) return;
     const reqId = ++pkgReqRef.current;
     setReleaseLoading(true);
     setReleaseError('');
     setConflictNote('');
     try {
-      const raw = await onFetchRelease?.({ source, repo, tag: relItem.tag, release: relItem });
+      const raw = await onFetchRelease?.({ source, repos, tag: relItem.tag, release: relItem });
       if (pkgReqRef.current !== reqId) return;
       if (!raw?.ok) {
         setReleasePkg(null);
@@ -317,6 +321,9 @@ export default function SdExtensionWizard({
       }
       const norm = normalizeReleasePackage(raw);
       setReleasePkg(norm);
+      if (norm.source) {
+        setResolvedMirror({ source: norm.source, latencyMs: norm.latencyMs });
+      }
       setSelectedPlugins(norm.defaultEnabled);
     } catch (error) {
       if (pkgReqRef.current !== reqId) return;
@@ -327,42 +334,42 @@ export default function SdExtensionWizard({
     }
   }, [formatReleaseError, onFetchRelease]);
 
-  const refreshReleases = useCallback(async (source = pkgSource, repoOverride = undefined) => {
+  const refreshReleases = useCallback(async (source = pkgSource, giteeOverride = undefined) => {
     if (source === 'builtin') {
       setReleases([]);
       setReleasesError('');
       setReleaseError('');
       setReleasePkg(null);
+      setResolvedMirror(null);
       setSelectedTag('');
       setSelectedPlugins(BUILTIN_PLUGINS.filter(p => p.default_enabled).map(p => p.name));
       setConflictNote('');
       return;
     }
-    const repo = (repoOverride !== undefined ? repoOverride : (source === 'gitee' ? giteeRepo : LUMINOL_SOURCES.github?.repo || '')).trim();
-    if (source === 'gitee' && !repo) {
-      setReleases([]);
-      setSelectedTag('');
-      setReleasePkg(null);
-      setReleasesError('');
-      setReleaseError('');
-      return;
-    }
+    const repos = {
+      github: LUMINOL_SOURCES.github?.repo || 'LumiMod/Luminol',
+      gitee: (giteeOverride !== undefined ? giteeOverride : giteeRepo).trim(),
+    };
     const reqId = ++releaseReqRef.current;
     setReleasesLoading(true);
     setReleasesError('');
     setReleaseError('');
     try {
-      const res = await onListReleases?.({ source, repo });
+      const res = await onListReleases?.({ source, repos });
       if (releaseReqRef.current !== reqId) return;
       if (!res?.ok) {
         setReleases([]);
         setSelectedTag('');
         setReleasePkg(null);
+        setResolvedMirror(null);
         setReleasesError(formatReleaseError(res, 'wiz.rel.listFailed'));
         return;
       }
       const list = Array.isArray(res.releases) ? res.releases : [];
       setReleases(list);
+      if (res.source) {
+        setResolvedMirror({ source: res.source, latencyMs: res.latencyMs });
+      }
       if (!list.length) {
         setSelectedTag('');
         setReleasePkg(null);
@@ -371,12 +378,13 @@ export default function SdExtensionWizard({
       }
       const first = list[0];
       setSelectedTag(first.tag);
-      loadReleasePackage(source, repo, first);
+      loadReleasePackage(source, repos, first);
     } catch (error) {
       if (releaseReqRef.current !== reqId) return;
       setReleases([]);
       setSelectedTag('');
       setReleasePkg(null);
+      setResolvedMirror(null);
       setReleasesError(formatReleaseError(error, 'wiz.rel.listFailed'));
     } finally {
       if (releaseReqRef.current === reqId) setReleasesLoading(false);
@@ -386,11 +394,10 @@ export default function SdExtensionWizard({
   useEffect(() => {
     if (step !== 4 || lutOnly) return;
     if (pkgSource === 'builtin') return;
-    if (pkgSource === 'gitee' && !giteeRepo.trim()) return;
     if (!releases.length && !releasesLoading && !releasesError) {
       refreshReleases(pkgSource);
     }
-  }, [step, lutOnly, pkgSource, giteeRepo, releases.length, releasesLoading, releasesError, refreshReleases]);
+  }, [step, lutOnly, pkgSource, releases.length, releasesLoading, releasesError, refreshReleases]);
 
   function switchSource(nextSource) {
     if (nextSource === pkgSource) return;
@@ -401,22 +408,21 @@ export default function SdExtensionWizard({
     setReleasesError('');
     setReleaseError('');
     setReleasePkg(null);
+    setResolvedMirror(null);
     setSelectedTag('');
     setConflictNote('');
     if (nextSource === 'builtin') {
       setSelectedPlugins(BUILTIN_PLUGINS.filter(p => p.default_enabled).map(p => p.name));
     } else {
       setSelectedPlugins([]);
-      if (nextSource === 'github' || giteeRepo.trim()) {
-        refreshReleases(nextSource);
-      }
+      refreshReleases(nextSource);
     }
   }
 
   function handleSelectTag(nextTag) {
     setSelectedTag(nextTag);
     const found = releases.find(item => item.tag === nextTag);
-    if (found) loadReleasePackage(pkgSource, activeRepo, found);
+    if (found) loadReleasePackage(pkgSource, onlineRepos, found);
   }
 
   function handleTogglePlugin(name) {
@@ -736,44 +742,16 @@ export default function SdExtensionWizard({
                 ? <span className="wiz-chip is-ok"><SafetyCertificateOutlined /> SHA-256</span>
                 : null}
           </div>
-          <div className="sd-source-tabs" role="group" aria-label={t('wiz.rel.sourceLabel')}>
-            <button type="button" aria-pressed={pkgSource === 'github'} disabled={sdBusy} onClick={() => switchSource('github')}>
-              <strong>GitHub</strong>
-              <small>{t('wiz.rel.githubSub')}</small>
-            </button>
-            <button type="button" aria-pressed={pkgSource === 'gitee'} disabled={sdBusy} onClick={() => switchSource('gitee')}>
-              <strong>Gitee</strong>
-              <small>{t('wiz.rel.giteeSub')}</small>
+          <div className="sd-source-tabs sd-source-tabs--two" role="group" aria-label={t('wiz.rel.sourceLabel')}>
+            <button type="button" aria-pressed={pkgSource === 'auto'} disabled={sdBusy} onClick={() => switchSource('auto')}>
+              <strong>{t('wiz.rel.auto')}</strong>
+              <small>{t('wiz.rel.autoSub')}</small>
             </button>
             <button type="button" aria-pressed={pkgSource === 'builtin'} disabled={sdBusy} onClick={() => switchSource('builtin')}>
               <strong>{t('wiz.rel.builtin')}</strong>
               <small>{t('wiz.rel.builtinSub')}</small>
             </button>
           </div>
-          {pkgSource === 'gitee' && <div className="sd-repo-row">
-            <input
-              type="text"
-              className="sd-repo-input"
-              value={giteeRepo}
-              disabled={sdBusy || releasesLoading}
-              placeholder={LUMINOL_SOURCES.gitee?.placeholderRepo || 'owner/Luminol'}
-              aria-label={t('wiz.rel.giteeRepoLabel')}
-              onChange={event => {
-                setGiteeRepo(event.target.value);
-                saveStoredGiteeRepo(event.target.value);
-              }}
-            />
-            <button
-              type="button"
-              className="wiz-secondary sd-repo-btn"
-              disabled={sdBusy || releasesLoading || !giteeRepo.trim()}
-              onClick={() => refreshReleases('gitee', giteeRepo)}
-            >
-              {releasesLoading ? <LoadingOutlined spin /> : <ReloadOutlined />}
-              {t('wiz.rel.load')}
-            </button>
-          </div>}
-          {pkgSource === 'gitee' && !giteeRepo.trim() && <p className="sd-lut-card__desc">{t('wiz.rel.giteeHint')}</p>}
           {pkgSource !== 'builtin' && <div className="sd-ver-row">
             <select
               className="sd-ver-select"
@@ -802,7 +780,7 @@ export default function SdExtensionWizard({
             <button
               type="button"
               className="wiz-secondary sd-ver-refresh"
-              disabled={sdBusy || releasesLoading || (pkgSource === 'gitee' && !giteeRepo.trim())}
+              disabled={sdBusy || releasesLoading}
               aria-label={t('wiz.rel.refresh')}
               onClick={() => refreshReleases(pkgSource)}
             >
@@ -811,9 +789,47 @@ export default function SdExtensionWizard({
           </div>}
           {releaseLoading && <div className="wiz-tip"><LoadingOutlined spin /> {t('wiz.rel.downloading', { tag: selectedTag })}</div>}
           {pkgSource !== 'builtin' && releasePkg?.ok && !releaseLoading && <div className="wiz-tip">
+            {resolvedMirror?.source && (
+              resolvedMirror.latencyMs
+                ? t('wiz.rel.mirrorPickedMs', {
+                    mirror: resolvedMirror.source === 'gitee' ? 'Gitee' : 'GitHub',
+                    ms: resolvedMirror.latencyMs,
+                  })
+                : t('wiz.rel.mirrorPicked', {
+                    mirror: resolvedMirror.source === 'gitee' ? 'Gitee' : 'GitHub',
+                  })
+            )}
+            {resolvedMirror?.source ? ' · ' : ''}
             {releasePkg.cached ? t('wiz.rel.cachedReady', { tag: releasePkg.tag }) : t('wiz.rel.ready', { tag: releasePkg.tag })}
             {' · '}S5_DK.BIN ({Math.max(1, Math.round(releasePkg.core.size / 1024))} KB)
           </div>}
+          {pkgSource !== 'builtin' && <details className="sd-mirror-cfg">
+            <summary>{t('wiz.rel.giteeConfigToggle')}</summary>
+            <p className="sd-lut-card__desc">{t('wiz.rel.giteeHint')}</p>
+            <div className="sd-repo-row">
+              <input
+                type="text"
+                className="sd-repo-input"
+                value={giteeRepo}
+                disabled={sdBusy || releasesLoading}
+                placeholder={LUMINOL_SOURCES.gitee?.placeholderRepo || 'owner/Luminol'}
+                aria-label={t('wiz.rel.giteeRepoLabel')}
+                onChange={event => {
+                  setGiteeRepo(event.target.value);
+                  saveStoredGiteeRepo(event.target.value);
+                }}
+              />
+              <button
+                type="button"
+                className="wiz-secondary sd-repo-btn"
+                disabled={sdBusy || releasesLoading}
+                onClick={() => refreshReleases('auto', giteeRepo)}
+              >
+                {releasesLoading ? <LoadingOutlined spin /> : <ReloadOutlined />}
+                {t('wiz.rel.retest')}
+              </button>
+            </div>
+          </details>}
           {(releasesError || releaseError) && pkgSource !== 'builtin' && <ResultBar tone="warn" icon={<WarningOutlined />}>
             <div>{releaseError || releasesError}</div>
             <div className="sd-error-actions">

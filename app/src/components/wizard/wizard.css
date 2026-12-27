@@ -311,6 +311,25 @@
   gap: 6px;
   margin-top: 10px;
 }
+.sd-source-tabs--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.sd-mirror-cfg {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: var(--ui-fill);
+}
+.sd-mirror-cfg summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-muted);
+}
+.sd-mirror-cfg[open] summary {
+  color: var(--ui-text);
+  margin-bottom: 4px;
+}
 .sd-source-tabs button {
   min-height: 44px;
   padding: 6px 8px;

@@ -282,9 +282,28 @@ function normalizeReleaseList(provider, rawList, repo) {
   return releases;
 }
 
-async function listLuminolReleases({ source = 'github', repo: repoOverride = '', fetchImpl = globalThis.fetch } = {}) {
+function resolveCandidateSources({ source = 'auto', repo = '', repos = null } = {}) {
+  if (source === 'github' || source === 'gitee') {
+    return [resolveSourceConfig(source, repo || repos?.[source] || '')];
+  }
+  const candidates = [];
+  for (const id of ['github', 'gitee']) {
+    const base = config.sources?.[id];
+    if (!base) continue;
+    const candidateRepo = validateRepo(repos?.[id] || (id === 'gitee' ? repo : '') || base.repo);
+    if (candidateRepo) {
+      candidates.push({ id, provider: base.provider, repo: candidateRepo, apiBase: base.apiBase });
+    }
+  }
+  if (!candidates.length) {
+    throw Object.assign(new Error('未配置可用的发布源仓库地址。'), { code: 'LUMINOL_NOT_CONFIGURED' });
+  }
+  return candidates;
+}
+
+async function listSingleSource(cfg, fetchImpl) {
+  const startedAt = Date.now();
   try {
-    const cfg = resolveSourceConfig(source, repoOverride);
     const url = cfg.provider === 'gitee'
       ? `${cfg.apiBase}/repos/${cfg.repo}/releases?page=1&per_page=20&direction=desc`
       : `${cfg.apiBase}/repos/${cfg.repo}/releases?per_page=20`;
@@ -296,7 +315,60 @@ async function listLuminolReleases({ source = 'github', repo: repoOverride = '',
     });
     const parsed = JSON.parse(buf.toString('utf8'));
     const releases = normalizeReleaseList(cfg.provider, parsed, cfg.repo);
-    return { ok: true, source: cfg.id, repo: cfg.repo, releases };
+    return {
+      ok: true,
+      source: cfg.id,
+      repo: cfg.repo,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+      releases,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      source: cfg.id,
+      repo: cfg.repo,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+      code: error?.code || 'LUMINOL_NETWORK',
+      error: error?.message || String(error),
+      releases: [],
+    };
+  }
+}
+
+function raceFirstHealthy(promises) {
+  return new Promise(resolve => {
+    let remaining = promises.length;
+    let settled = false;
+    let firstOkEmpty = null;
+    let lastFailure = null;
+    for (const p of promises) {
+      Promise.resolve(p).then(res => {
+        if (settled) return;
+        if (res?.ok && Array.isArray(res.releases) && res.releases.length > 0) {
+          settled = true;
+          resolve(res);
+          return;
+        }
+        if (res?.ok && !firstOkEmpty) firstOkEmpty = res;
+        else if (!res?.ok) lastFailure = res;
+        remaining--;
+        if (remaining === 0 && !settled) {
+          settled = true;
+          resolve(firstOkEmpty || lastFailure || { ok: false, code: 'LUMINOL_NETWORK', error: '所有镜像源均不可用。' });
+        }
+      });
+    }
+  });
+}
+
+async function listLuminolReleases({ source = 'auto', repo: repoOverride = '', repos = null, fetchImpl = globalThis.fetch } = {}) {
+  try {
+    const candidates = resolveCandidateSources({ source, repo: repoOverride, repos });
+    if (candidates.length === 1) {
+      return await listSingleSource(candidates[0], fetchImpl);
+    }
+    const winner = await raceFirstHealthy(candidates.map(cfg => listSingleSource(cfg, fetchImpl)));
+    return winner;
   } catch (error) {
     return {
       ok: false,
@@ -413,114 +485,210 @@ async function writeAtomic(targetPath, buffer) {
   }
 }
 
+async function fetchFromSingleSource({ cfg, tag, providedRelease = null, cacheDir = '', fetchImpl = globalThis.fetch, latencyMs = null }) {
+  let rel = providedRelease;
+  let measuredLatency = latencyMs;
+  if (!rel?.sdZipAsset?.url) {
+    const listed = await listSingleSource(cfg, fetchImpl);
+    if (!listed.ok) return listed;
+    measuredLatency = listed.latencyMs;
+    rel = listed.releases.find(item => item.tag === tag);
+    if (!rel) return { ok: false, source: cfg.id, code: 'LUMINOL_NOT_FOUND', error: `未找到版本 ${tag}。` };
+  }
+
+  const safeRepo = cfg.repo.replace(/[^A-Za-z0-9._-]+/g, '_');
+  const relCacheDir = cacheDir ? path.join(cacheDir, 'luminol', `${cfg.id}-${safeRepo}`, tag) : '';
+  const zipCachePath = relCacheDir ? path.join(relCacheDir, rel.sdZipAsset.name) : '';
+  const manifestCachePath = relCacheDir ? path.join(relCacheDir, 'mod_manifest.json') : '';
+  const sumsCachePath = relCacheDir ? path.join(relCacheDir, 'SHA256SUMS.txt') : '';
+
+  let sumsMap = null;
+  let sumsBuf = null;
+  if (rel.sha256Asset?.url) {
+    if (sumsCachePath) {
+      sumsBuf = await fs.readFile(sumsCachePath).catch(() => null);
+    }
+    if (!sumsBuf) {
+      sumsBuf = await fetchBufferWithRedirectCheck(rel.sha256Asset.url, cfg.provider, {
+        fetchImpl,
+        maxBytes: 256 * 1024,
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      });
+      if (sumsCachePath) await writeAtomic(sumsCachePath, sumsBuf).catch(() => {});
+    }
+    sumsMap = parseSha256Sums(sumsBuf.toString('utf8'));
+  }
+
+  const expectedZipSha = sumsMap?.get(rel.sdZipAsset.name.toLowerCase()) || '';
+  let zipBuf = null;
+  let cached = false;
+  if (zipCachePath) {
+    const diskZip = await fs.readFile(zipCachePath).catch(() => null);
+    if (diskZip && (!expectedZipSha || sha256Hex(diskZip) === expectedZipSha)) {
+      zipBuf = diskZip;
+      cached = true;
+    }
+  }
+
+  if (!zipBuf) {
+    const dlStart = Date.now();
+    zipBuf = await fetchBufferWithRedirectCheck(rel.sdZipAsset.url, cfg.provider, {
+      fetchImpl,
+      maxBytes: MAX_ZIP_BYTES,
+      timeoutMs: DOWNLOAD_TIMEOUT_MS,
+    });
+    if (measuredLatency == null) measuredLatency = Math.max(1, Date.now() - dlStart);
+    if (expectedZipSha && sha256Hex(zipBuf) !== expectedZipSha) {
+      throw Object.assign(new Error(`SHA-256 校验失败: ${rel.sdZipAsset.name}`), { code: 'LUMINOL_VERIFY' });
+    }
+    if (zipCachePath) await writeAtomic(zipCachePath, zipBuf).catch(() => {});
+  }
+
+  let manifestJson = null;
+  if (rel.manifestAsset?.url) {
+    const expectedManifestSha = sumsMap?.get(rel.manifestAsset.name.toLowerCase()) || '';
+    let manifestBuf = null;
+    if (manifestCachePath) {
+      const diskManifest = await fs.readFile(manifestCachePath).catch(() => null);
+      if (diskManifest && (!expectedManifestSha || sha256Hex(diskManifest) === expectedManifestSha)) {
+        manifestBuf = diskManifest;
+      }
+    }
+    if (!manifestBuf) {
+      manifestBuf = await fetchBufferWithRedirectCheck(rel.manifestAsset.url, cfg.provider, {
+        fetchImpl,
+        maxBytes: MAX_JSON_BYTES,
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      }).catch(() => null);
+      if (manifestBuf) {
+        if (expectedManifestSha && sha256Hex(manifestBuf) !== expectedManifestSha) {
+          throw Object.assign(new Error('SHA-256 校验失败: mod_manifest.json'), { code: 'LUMINOL_VERIFY' });
+        }
+        if (manifestCachePath) await writeAtomic(manifestCachePath, manifestBuf).catch(() => {});
+      }
+    }
+    if (manifestBuf) {
+      try {
+        manifestJson = JSON.parse(manifestBuf.toString('utf8'));
+      } catch {
+        manifestJson = null;
+      }
+    }
+  }
+
+  const pkg = buildReleasePackage({
+    source: cfg.id,
+    repo: cfg.repo,
+    tag,
+    zipBuffer: zipBuf,
+    manifestJson,
+    verified: Boolean(expectedZipSha),
+    cached,
+  });
+  return measuredLatency != null ? { ...pkg, latencyMs: measuredLatency } : pkg;
+}
+
 async function fetchLuminolRelease({
-  source = 'github',
+  source = 'auto',
   repo: repoOverride = '',
+  repos = null,
   tag: rawTag,
   release: providedRelease = null,
   cacheDir = '',
   fetchImpl = globalThis.fetch,
 } = {}) {
   try {
-    const cfg = resolveSourceConfig(source, repoOverride);
     const tag = validateTag(rawTag || providedRelease?.tag);
     if (!tag) throw Object.assign(new Error('版本号无效。'), { code: 'LUMINOL_SOURCE' });
 
-    let rel = providedRelease;
-    if (!rel?.sdZipAsset?.url) {
-      const listed = await listLuminolReleases({ source: cfg.id, repo: cfg.repo, fetchImpl });
-      if (!listed.ok) return listed;
-      rel = listed.releases.find(item => item.tag === tag);
-      if (!rel) throw Object.assign(new Error(`未找到版本 ${tag}。`), { code: 'LUMINOL_NOT_FOUND' });
-    }
-
-    const safeRepo = cfg.repo.replace(/[^A-Za-z0-9._-]+/g, '_');
-    const relCacheDir = cacheDir ? path.join(cacheDir, 'luminol', `${cfg.id}-${safeRepo}`, tag) : '';
-    const zipCachePath = relCacheDir ? path.join(relCacheDir, rel.sdZipAsset.name) : '';
-    const manifestCachePath = relCacheDir ? path.join(relCacheDir, 'mod_manifest.json') : '';
-    const sumsCachePath = relCacheDir ? path.join(relCacheDir, 'SHA256SUMS.txt') : '';
-
-    let sumsMap = null;
-    let sumsBuf = null;
-    if (rel.sha256Asset?.url) {
-      if (sumsCachePath) {
-        sumsBuf = await fs.readFile(sumsCachePath).catch(() => null);
-      }
-      if (!sumsBuf) {
-        sumsBuf = await fetchBufferWithRedirectCheck(rel.sha256Asset.url, cfg.provider, {
-          fetchImpl,
-          maxBytes: 256 * 1024,
-          timeoutMs: REQUEST_TIMEOUT_MS,
-        });
-        if (sumsCachePath) await writeAtomic(sumsCachePath, sumsBuf).catch(() => {});
-      }
-      sumsMap = parseSha256Sums(sumsBuf.toString('utf8'));
-    }
-
-    const expectedZipSha = sumsMap?.get(rel.sdZipAsset.name.toLowerCase()) || '';
-    let zipBuf = null;
-    let cached = false;
-    if (zipCachePath) {
-      const diskZip = await fs.readFile(zipCachePath).catch(() => null);
-      if (diskZip && (!expectedZipSha || sha256Hex(diskZip) === expectedZipSha)) {
-        zipBuf = diskZip;
-        cached = true;
-      }
-    }
-
-    if (!zipBuf) {
-      zipBuf = await fetchBufferWithRedirectCheck(rel.sdZipAsset.url, cfg.provider, {
+    const candidates = resolveCandidateSources({ source, repo: repoOverride, repos });
+    if (candidates.length === 1) {
+      return await fetchFromSingleSource({
+        cfg: candidates[0],
+        tag,
+        providedRelease: source !== 'auto' ? providedRelease : null,
+        cacheDir,
         fetchImpl,
-        maxBytes: MAX_ZIP_BYTES,
-        timeoutMs: DOWNLOAD_TIMEOUT_MS,
       });
-      if (expectedZipSha && sha256Hex(zipBuf) !== expectedZipSha) {
-        throw Object.assign(new Error(`SHA-256 校验失败: ${rel.sdZipAsset.name}`), { code: 'LUMINOL_VERIFY' });
-      }
-      if (zipCachePath) await writeAtomic(zipCachePath, zipBuf).catch(() => {});
     }
 
-    let manifestJson = null;
-    if (rel.manifestAsset?.url) {
-      const expectedManifestSha = sumsMap?.get(rel.manifestAsset.name.toLowerCase()) || '';
-      let manifestBuf = null;
-      if (manifestCachePath) {
-        const diskManifest = await fs.readFile(manifestCachePath).catch(() => null);
-        if (diskManifest && (!expectedManifestSha || sha256Hex(diskManifest) === expectedManifestSha)) {
-          manifestBuf = diskManifest;
-        }
+    // Concurrently probe all configured mirrors and order them by arrival (lowest latency first).
+    const orderedReady = [];
+    const probePromises = candidates.map(cfg => listSingleSource(cfg, fetchImpl).then(res => {
+      if (res.ok) {
+        const match = res.releases.find(item => item.tag === tag);
+        if (match) orderedReady.push({ cfg, rel: match, latencyMs: res.latencyMs });
       }
-      if (!manifestBuf) {
-        manifestBuf = await fetchBufferWithRedirectCheck(rel.manifestAsset.url, cfg.provider, {
-          fetchImpl,
-          maxBytes: MAX_JSON_BYTES,
-          timeoutMs: REQUEST_TIMEOUT_MS,
-        }).catch(() => null);
-        if (manifestBuf) {
-          if (expectedManifestSha && sha256Hex(manifestBuf) !== expectedManifestSha) {
-            throw Object.assign(new Error('SHA-256 校验失败: mod_manifest.json'), { code: 'LUMINOL_VERIFY' });
+      return { cfg, res };
+    }));
+
+    // Wait for the fastest mirror that actually has this tag, then try downloading from it;
+    // if that download fails, fall back to the remaining mirrors in arrival order.
+    const firstWinner = await new Promise(resolve => {
+      let remaining = probePromises.length;
+      let done = false;
+      for (const p of probePromises) {
+        p.then(({ cfg, res }) => {
+          if (done) return;
+          const match = res.ok ? res.releases.find(item => item.tag === tag) : null;
+          if (match) {
+            done = true;
+            resolve({ cfg, rel: match, latencyMs: res.latencyMs });
+            return;
           }
-          if (manifestCachePath) await writeAtomic(manifestCachePath, manifestBuf).catch(() => {});
-        }
+          remaining--;
+          if (remaining === 0 && !done) {
+            done = true;
+            resolve(null);
+          }
+        });
       }
-      if (manifestBuf) {
-        try {
-          manifestJson = JSON.parse(manifestBuf.toString('utf8'));
-        } catch {
-          manifestJson = null;
-        }
-      }
+    });
+
+    if (!firstWinner) {
+      const settled = await Promise.all(probePromises);
+      const firstErr = settled.find(s => !s.res.ok)?.res;
+      return firstErr || { ok: false, code: 'LUMINOL_NOT_FOUND', error: `未找到版本 ${tag}。` };
     }
 
-    return buildReleasePackage({
-      source: cfg.id,
-      repo: cfg.repo,
-      tag,
-      zipBuffer: zipBuf,
-      manifestJson,
-      verified: Boolean(expectedZipSha),
-      cached,
-    });
+    let lastError = null;
+    try {
+      const res = await fetchFromSingleSource({
+        cfg: firstWinner.cfg,
+        tag,
+        providedRelease: firstWinner.rel,
+        cacheDir,
+        fetchImpl,
+        latencyMs: firstWinner.latencyMs,
+      });
+      if (res?.ok) return res;
+      lastError = res;
+    } catch (error) {
+      lastError = { ok: false, code: error?.code || 'LUMINOL_NETWORK', error: error?.message || String(error) };
+    }
+
+    // Fallback: wait for the remaining mirrors and try them in lowest-latency order
+    await Promise.all(probePromises);
+    const fallbacks = orderedReady
+      .filter(item => item.cfg.id !== firstWinner.cfg.id)
+      .sort((a, b) => a.latencyMs - b.latencyMs);
+    for (const fb of fallbacks) {
+      try {
+        const res = await fetchFromSingleSource({
+          cfg: fb.cfg,
+          tag,
+          providedRelease: fb.rel,
+          cacheDir,
+          fetchImpl,
+          latencyMs: fb.latencyMs,
+        });
+        if (res?.ok) return res;
+        lastError = res;
+      } catch (error) {
+        lastError = { ok: false, code: error?.code || 'LUMINOL_NETWORK', error: error?.message || String(error) };
+      }
+    }
+    return lastError || { ok: false, code: 'LUMINOL_NETWORK', error: '所有镜像源下载均失败。' };
   } catch (error) {
     return {
       ok: false,

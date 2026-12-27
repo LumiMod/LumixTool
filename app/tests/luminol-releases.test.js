@@ -283,3 +283,80 @@ test('luminolPackage handles plugin conflict resolution and hook-chain ordering'
   const lines = listTxt.trim().split('\n').filter(l => !l.startsWith('#'));
   assert.deepEqual(lines, ['hdrgm.s5p', 'lut17.s5p', 'v_patch.s5p']);
 });
+
+test('auto mode concurrently races GitHub and Gitee, picks the lower-latency mirror, and falls back on download failure', async () => {
+  const coreBuf = Buffer.from('S5DK-AUTO-CORE');
+  const lutBuf = Buffer.from('S5P3-AUTO-LUT');
+  const zipBuf = makeZip([
+    ['S5_DK.BIN', coreBuf],
+    ['MODS/LIST.TXT', 'lut17.s5p\n'],
+    ['MODS/lut17.s5p', lutBuf],
+  ]);
+  const sumsBuf = Buffer.from(`${sha256(zipBuf)}  luminol-sd-v2.0.0.zip\n`);
+  const delay = ms => new Promise(r => setTimeout(r, ms));
+
+  const ghReleases = [{
+    tag_name: 'v2.0.0',
+    published_at: '2026-12-20T00:00:00Z',
+    assets: [
+      { name: 'luminol-sd-v2.0.0.zip', browser_download_url: 'https://github.com/LumiMod/Luminol/releases/download/v2.0.0/luminol-sd-v2.0.0.zip', size: zipBuf.length },
+      { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/LumiMod/Luminol/releases/download/v2.0.0/SHA256SUMS.txt', size: sumsBuf.length },
+    ],
+  }];
+  const giteeReleases = [{
+    tag_name: 'v2.0.0',
+    created_at: '2026-12-20T00:00:00+08:00',
+    assets: [
+      { name: 'luminol-sd-v2.0.0.zip', browser_download_url: 'https://gitee.com/mirror/Luminol/releases/download/v2.0.0/luminol-sd-v2.0.0.zip', size: zipBuf.length },
+      { name: 'SHA256SUMS.txt', browser_download_url: 'https://gitee.com/mirror/Luminol/releases/download/v2.0.0/SHA256SUMS.txt', size: sumsBuf.length },
+    ],
+  }];
+
+  const repos = { github: 'LumiMod/Luminol', gitee: 'mirror/Luminol' };
+
+  // Case 1: Gitee is faster (10ms vs 120ms) -> picks Gitee
+  const giteeFasterFetch = async url => {
+    const isGitee = url.includes('gitee.com');
+    await delay(isGitee ? 10 : 120);
+    if (url.includes('/releases?')) return makeResponse(JSON.stringify(isGitee ? giteeReleases : ghReleases));
+    if (url.endsWith('SHA256SUMS.txt')) return makeResponse(sumsBuf);
+    if (url.endsWith('.zip')) return makeResponse(zipBuf);
+    return makeResponse('not found', { status: 404 });
+  };
+  const listedGitee = await listLuminolReleases({ source: 'auto', repos, fetchImpl: giteeFasterFetch });
+  assert.equal(listedGitee.ok, true);
+  assert.equal(listedGitee.source, 'gitee');
+
+  const fetchedGitee = await fetchLuminolRelease({ source: 'auto', repos, tag: 'v2.0.0', fetchImpl: giteeFasterFetch });
+  assert.equal(fetchedGitee.ok, true);
+  assert.equal(fetchedGitee.source, 'gitee');
+  assert.equal(fetchedGitee.verified, true);
+
+  // Case 2: GitHub is faster (10ms vs 120ms) -> picks GitHub
+  const githubFasterFetch = async url => {
+    const isGitee = url.includes('gitee.com');
+    await delay(isGitee ? 120 : 10);
+    if (url.includes('/releases?')) return makeResponse(JSON.stringify(isGitee ? giteeReleases : ghReleases));
+    if (url.endsWith('SHA256SUMS.txt')) return makeResponse(sumsBuf);
+    if (url.endsWith('.zip')) return makeResponse(zipBuf);
+    return makeResponse('not found', { status: 404 });
+  };
+  const fetchedGh = await fetchLuminolRelease({ source: 'auto', repos, tag: 'v2.0.0', fetchImpl: githubFasterFetch });
+  assert.equal(fetchedGh.ok, true);
+  assert.equal(fetchedGh.source, 'github');
+
+  // Case 3: Faster mirror (Gitee) fails ZIP download -> automatically falls back to GitHub
+  const giteeBrokenZipFetch = async url => {
+    const isGitee = url.includes('gitee.com');
+    await delay(isGitee ? 10 : 60);
+    if (url.includes('/releases?')) return makeResponse(JSON.stringify(isGitee ? giteeReleases : ghReleases));
+    if (url.endsWith('SHA256SUMS.txt')) return makeResponse(sumsBuf);
+    if (url.endsWith('.zip')) {
+      return isGitee ? makeResponse('bad gateway', { status: 502 }) : makeResponse(zipBuf);
+    }
+    return makeResponse('not found', { status: 404 });
+  };
+  const fallbackRes = await fetchLuminolRelease({ source: 'auto', repos, tag: 'v2.0.0', fetchImpl: giteeBrokenZipFetch });
+  assert.equal(fallbackRes.ok, true);
+  assert.equal(fallbackRes.source, 'github');
+});

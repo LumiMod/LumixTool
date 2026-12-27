@@ -27,6 +27,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -49,9 +54,70 @@ final class LuminolReleases {
 
     private LuminolReleases() {}
 
-    static JSONObject listReleases(String sourceId, String repoOverride) {
+    static JSONObject listReleases(String sourceId, String repoOverride, JSONObject repos) {
+        if ("github".equals(sourceId) || "gitee".equals(sourceId)) {
+            String repo = (repoOverride != null && !repoOverride.trim().isEmpty())
+                    ? repoOverride
+                    : (repos != null ? repos.optString(sourceId, "") : "");
+            return listSingleSource(sourceId, repo);
+        }
+        List<String[]> candidates = resolveCandidates(repoOverride, repos);
+        if (candidates.isEmpty()) {
+            return errorJson("LUMINOL_NOT_CONFIGURED", "未配置可用的发布源仓库地址。");
+        }
+        if (candidates.size() == 1) {
+            return listSingleSource(candidates.get(0)[0], candidates.get(0)[1]);
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(candidates.size());
         try {
-            String provider = "gitee".equals(sourceId) ? "gitee" : "github";
+            CompletionService<JSONObject> cs = new ExecutorCompletionService<>(pool);
+            for (final String[] c : candidates) {
+                cs.submit(() -> listSingleSource(c[0], c[1]));
+            }
+            JSONObject firstOkEmpty = null;
+            JSONObject lastFailure = null;
+            for (int i = 0; i < candidates.size(); i++) {
+                try {
+                    Future<JSONObject> f = cs.take();
+                    JSONObject res = f.get();
+                    if (res != null && res.optBoolean("ok", false)) {
+                        JSONArray rels = res.optJSONArray("releases");
+                        if (rels != null && rels.length() > 0) {
+                            return res;
+                        }
+                        if (firstOkEmpty == null) firstOkEmpty = res;
+                    } else if (res != null) {
+                        lastFailure = res;
+                    }
+                } catch (Exception e) {
+                    lastFailure = errorJson("LUMINOL_NETWORK", e.getMessage() != null ? e.getMessage() : e.toString());
+                }
+            }
+            return firstOkEmpty != null ? firstOkEmpty
+                    : (lastFailure != null ? lastFailure : errorJson("LUMINOL_NETWORK", "所有镜像源均不可用。"));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static List<String[]> resolveCandidates(String repoOverride, JSONObject repos) {
+        List<String[]> list = new ArrayList<>();
+        String ghRepo = repos != null ? repos.optString("github", "").trim() : "";
+        if (ghRepo.isEmpty()) ghRepo = DEFAULT_GITHUB_REPO;
+        if (REPO_RE.matcher(ghRepo).matches()) {
+            list.add(new String[]{"github", ghRepo});
+        }
+        String giteeRepo = repos != null ? repos.optString("gitee", "").trim() : "";
+        if (giteeRepo.isEmpty() && repoOverride != null) giteeRepo = repoOverride.trim();
+        if (REPO_RE.matcher(giteeRepo).matches()) {
+            list.add(new String[]{"gitee", giteeRepo});
+        }
+        return list;
+    }
+
+    private static JSONObject listSingleSource(String provider, String repoOverride) {
+        long startedAt = System.currentTimeMillis();
+        try {
             String repo = resolveRepo(provider, repoOverride);
             String url = "gitee".equals(provider)
                     ? "https://gitee.com/api/v5/repos/" + repo + "/releases?page=1&per_page=20&direction=desc"
@@ -60,10 +126,12 @@ final class LuminolReleases {
             byte[] raw = fetchBytes(url, provider, MAX_JSON_BYTES, 25_000, accept);
             JSONArray rawList = new JSONArray(new String(raw, StandardCharsets.UTF_8));
             JSONArray releases = normalizeReleaseList(provider, rawList, repo);
+            long latencyMs = Math.max(1L, System.currentTimeMillis() - startedAt);
             return new JSONObject()
                     .put("ok", true)
                     .put("source", provider)
                     .put("repo", repo)
+                    .put("latencyMs", latencyMs)
                     .put("releases", releases);
         } catch (ReleaseException e) {
             return errorJson(e.code, e.getMessage());
@@ -72,30 +140,80 @@ final class LuminolReleases {
         }
     }
 
-    static JSONObject fetchRelease(String sourceId, String repoOverride, String rawTag, JSONObject providedRelease, File cacheRoot) {
-        try {
-            String provider = "gitee".equals(sourceId) ? "gitee" : "github";
-            String repo = resolveRepo(provider, repoOverride);
-            String tag = validateTag(rawTag != null && !rawTag.isEmpty()
-                    ? rawTag
-                    : (providedRelease != null ? providedRelease.optString("tag", "") : ""));
-            if (tag.isEmpty()) throw new ReleaseException("LUMINOL_SOURCE", "版本号无效。");
+    static JSONObject fetchRelease(String sourceId, String repoOverride, JSONObject repos, String rawTag, JSONObject providedRelease, File cacheRoot) {
+        String tag = validateTag(rawTag != null && !rawTag.isEmpty()
+                ? rawTag
+                : (providedRelease != null ? providedRelease.optString("tag", "") : ""));
+        if (tag.isEmpty()) return errorJson("LUMINOL_SOURCE", "版本号无效。");
 
+        if ("github".equals(sourceId) || "gitee".equals(sourceId)) {
+            String repo = (repoOverride != null && !repoOverride.trim().isEmpty())
+                    ? repoOverride
+                    : (repos != null ? repos.optString(sourceId, "") : "");
+            return fetchSingleSource(sourceId, repo, tag, providedRelease, cacheRoot, -1L);
+        }
+
+        List<String[]> candidates = resolveCandidates(repoOverride, repos);
+        if (candidates.isEmpty()) {
+            return errorJson("LUMINOL_NOT_CONFIGURED", "未配置可用的发布源仓库地址。");
+        }
+        if (candidates.size() == 1) {
+            return fetchSingleSource(candidates.get(0)[0], candidates.get(0)[1], tag, null, cacheRoot, -1L);
+        }
+
+        ExecutorService pool = Executors.newFixedThreadPool(candidates.size());
+        try {
+            CompletionService<JSONObject> cs = new ExecutorCompletionService<>(pool);
+            for (final String[] c : candidates) {
+                cs.submit(() -> listSingleSource(c[0], c[1]));
+            }
+            JSONObject lastError = null;
+            for (int i = 0; i < candidates.size(); i++) {
+                try {
+                    JSONObject listed = cs.take().get();
+                    if (listed == null || !listed.optBoolean("ok", false)) {
+                        if (listed != null) lastError = listed;
+                        continue;
+                    }
+                    JSONObject rel = findTag(listed.optJSONArray("releases"), tag);
+                    if (rel == null) continue;
+                    String winSource = listed.optString("source", "github");
+                    String winRepo = listed.optString("repo", "");
+                    long latencyMs = listed.optLong("latencyMs", -1L);
+                    JSONObject pkg = fetchSingleSource(winSource, winRepo, tag, rel, cacheRoot, latencyMs);
+                    if (pkg.optBoolean("ok", false)) {
+                        return pkg;
+                    }
+                    lastError = pkg;
+                } catch (Exception e) {
+                    lastError = errorJson("LUMINOL_NETWORK", e.getMessage() != null ? e.getMessage() : e.toString());
+                }
+            }
+            return lastError != null ? lastError : errorJson("LUMINOL_NOT_FOUND", "未找到版本 " + tag + "。");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static JSONObject findTag(JSONArray arr, String tag) {
+        if (arr == null) return null;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject item = arr.optJSONObject(i);
+            if (item != null && tag.equals(item.optString("tag", ""))) return item;
+        }
+        return null;
+    }
+
+    private static JSONObject fetchSingleSource(String provider, String repoOverride, String tag, JSONObject providedRelease, File cacheRoot, long probedLatencyMs) {
+        try {
+            String repo = resolveRepo(provider, repoOverride);
+            long latencyMs = probedLatencyMs;
             JSONObject rel = providedRelease;
             if (rel == null || rel.optJSONObject("sdZipAsset") == null || rel.optJSONObject("sdZipAsset").optString("url", "").isEmpty()) {
-                JSONObject listed = listReleases(provider, repo);
+                JSONObject listed = listSingleSource(provider, repo);
                 if (!listed.optBoolean("ok", false)) return listed;
-                JSONArray arr = listed.optJSONArray("releases");
-                rel = null;
-                if (arr != null) {
-                    for (int i = 0; i < arr.length(); i++) {
-                        JSONObject item = arr.optJSONObject(i);
-                        if (item != null && tag.equals(item.optString("tag", ""))) {
-                            rel = item;
-                            break;
-                        }
-                    }
-                }
+                latencyMs = listed.optLong("latencyMs", -1L);
+                rel = findTag(listed.optJSONArray("releases"), tag);
                 if (rel == null) throw new ReleaseException("LUMINOL_NOT_FOUND", "未找到版本 " + tag + "。");
             }
 
@@ -170,7 +288,9 @@ final class LuminolReleases {
                 }
             }
 
-            return buildReleasePackage(provider, repo, tag, zipBytes, manifestJson, expectedZipSha != null, cached);
+            JSONObject pkg = buildReleasePackage(provider, repo, tag, zipBytes, manifestJson, expectedZipSha != null, cached);
+            if (latencyMs > 0) pkg.put("latencyMs", latencyMs);
+            return pkg;
         } catch (ReleaseException e) {
             return errorJson(e.code, e.getMessage());
         } catch (Exception e) {

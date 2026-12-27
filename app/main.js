@@ -381,12 +381,14 @@ async function processSdPackage(options, verifiedOnly) {
 ipcMain.handle('copy-sd-package', (_event, options) => processSdPackage(options, false));
 ipcMain.handle('verify-sd-package', (_event, options) => processSdPackage(options, true));
 ipcMain.handle('list-luminol-releases', (_event, options = {}) => listLuminolReleases({
-  source: options?.source,
+  source: options?.source || 'auto',
   repo: options?.repo,
+  repos: options?.repos,
 }));
 ipcMain.handle('fetch-luminol-release', (_event, options = {}) => fetchLuminolRelease({
-  source: options?.source,
+  source: options?.source || 'auto',
   repo: options?.repo,
+  repos: options?.repos,
   tag: options?.tag,
   release: options?.release,
   cacheDir: path.join(app.getPath('userData'), 'cache'),
